@@ -243,3 +243,49 @@ Chromium and mobile WebKit. They exercise both package entry points, real QR
 encoding, callbacks, forms, age conditions, cancellation, expiry and failures.
 Repeatable artifacts are in `playwright-report/` and `test-results/`, including
 screenshots, JSON results and browser traces. See `E2E-PLAN.md` for failure cases.
+
+## Website server example
+
+Use a local or development Bkey backend that accepts a human sitekey for
+`127.0.0.1`. Use that same backend for browser requests and for server
+verification. Set the public sitekey and its application credentials on the
+demo server. Read the secret from your secret store before starting the server.
+
+```sh
+# Run from the typescript workspace. Set BKEY_CAPTCHA_CLIENT_SECRET separately.
+export BKEY_CAPTCHA_API_ORIGIN=https://your-development-api.example
+export BKEY_CAPTCHA_SITEKEY=your-human-sitekey
+export BKEY_CAPTCHA_CLIENT_ID=your-development-client-id
+pnpm --filter @bkey/captcha dev
+```
+
+Open `http://127.0.0.1:4173/demo/siteverify.html`. Approve the CAPTCHA, then
+select **Submit operation**. The server sends the token to
+`POST /v1/captcha/siteverify` and checks the HTTP status, `success`, the
+human check, and the expected hostname. It issues a receipt only after all
+checks pass. The browser receives the public sitekey and API origin.
+
+The human token expires with its original two-minute request. If verification
+fails or the Bkey response is lost, start a fresh CAPTCHA for the same
+operation. Bkey can consume a token before the website receives its response.
+An expired or used token cannot complete the pending operation. If the
+website's response is lost, retry the same submission. The demo returns the
+saved receipt for a completed operation.
+
+The example keeps operation IDs and receipts in one local process for up to
+15 minutes. Keep the page open to reuse its operation ID. On a production
+website, bind an operation ID to the user or session and save its acceptance
+and outcome in durable storage. Enforce one execution per ID with a
+transaction and a unique key. Send the same key to any external service that
+performs the operation and supports idempotency.
+
+To repeat the checks, build the package and run the browser suite:
+
+```sh
+pnpm --filter @bkey/captcha build
+pnpm --filter @bkey/captcha test siteverify-example
+```
+
+Playwright provides the CAPTCHA backend over loopback with dummy credentials.
+The reports record the browser-to-website-to-backend flow, including expiry,
+duplicate submissions, and a lost response.

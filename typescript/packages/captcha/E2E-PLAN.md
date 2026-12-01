@@ -1,8 +1,8 @@
 # Browser verification plan
 
-The backend does not exist for this package yet. Tests use the real compiled browser
-SDK, real QR encoder, and a demo adapter with controlled responses. They do
-not establish that a person or passport is valid.
+The tests use the compiled browser SDK, QR encoder, and fixtures with controlled
+responses. The fixtures model request and verification results. They do not
+establish that a person or passport is valid.
 
 Failure cases to check:
 
@@ -58,3 +58,20 @@ Before implementation: verify create/status wire fields, automatic Origin, no co
 poll token confined to its header, multiple widgets, reset/removal, malformed poll token,
 mismatched status, network failure, and unsupported action/cData. Use Playwright route
 fixtures for deterministic backend responses. These checks do not simulate face proof validity.
+
+## Website verification example
+
+The compiled browser SDK, demo website server, and a local CAPTCHA fixture
+communicate over HTTP. Check these failure cases before adding the example:
+
+- A browser callback completes the protected operation before server verification.
+- The client secret appears in browser requests or in files served by the demo.
+- An expired result, wrong hostname, or wrong check completes the operation.
+- Simultaneous submissions verify twice or create more than one receipt.
+- A retry after success verifies the token again instead of returning the receipt.
+- The verification service consumes a result and drops the response. The website
+  must require a fresh result for the same operation and leave it pending.
+
+Inspect the Playwright report, screenshots, and traces for the
+`siteverify-example.spec.mjs` suite. The fixture uses generated result tokens and
+dummy credentials. It does not test an actual Bkey account or phone.
