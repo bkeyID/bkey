@@ -62,6 +62,7 @@ async function start() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ operationId, response }),
+        signal: AbortSignal.timeout(10_000),
       });
       const result = await reply.json();
       if (reply.ok && result.status === 'complete') {

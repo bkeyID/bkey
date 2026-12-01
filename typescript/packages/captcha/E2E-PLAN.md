@@ -69,6 +69,8 @@ communicate over HTTP. Check these failure cases before adding the example:
 - An expired result, wrong hostname, or wrong check completes the operation.
 - Simultaneous submissions verify twice or create more than one receipt.
 - A retry after success verifies the token again instead of returning the receipt.
+- The website completes the operation but the browser loses the reply. Retrying
+  from the page must show the saved receipt without using the token again.
 - The verification service consumes a result and drops the response. The website
   must require a fresh result for the same operation and leave it pending.
 

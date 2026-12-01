@@ -142,15 +142,41 @@ for (const outcome of ['expired', 'wrong-host', 'wrong-mode', 'lost']) {
     await approve(page);
     const first = await submit(page);
     await expect(page.locator('#status')).toContainText('The operation is still pending');
+    if (outcome === 'lost') {
+      const replay = await page.request.post(`${example.origin}${submitPath}`, {
+        headers: { Origin: example.origin },
+        data: first,
+      });
+      expect(replay.status()).toBe(422);
+      expect(await replay.json()).toEqual({ status: 'fresh_required' });
+    }
     await page.getByRole('button', { name: 'Start a fresh check' }).click();
     await approve(page);
     const retry = await submit(page);
     await expect(page.locator('#status')).toContainText('Operation complete');
     expect(retry.operationId).toBe(first.operationId);
     expect(retry.response).not.toBe(first.response);
-    expect(example.verifyCalls).toEqual([first.response, retry.response]);
+    const priorCalls = outcome === 'lost' ? [first.response, first.response] : [first.response];
+    expect(example.verifyCalls).toEqual([...priorCalls, retry.response]);
   });
 }
+
+test('recovers the receipt when the browser loses the website response', async ({ page, example }) => {
+  let receipt;
+  await page.route(`${example.origin}${submitPath}`, async (route) => {
+    const reply = await route.fetch();
+    receipt = (await reply.json()).receipt;
+    await route.abort();
+  }, { times: 1 });
+  await page.goto(`${example.origin}/demo/siteverify.html`);
+  await approve(page);
+  const first = await submit(page);
+  const retry = page.getByRole('button', { name: 'Retry submission' });
+  await expect(retry).toBeEnabled();
+  await retry.click();
+  await expect(page.locator('#status')).toHaveText(`Operation complete. Receipt: ${receipt}`);
+  expect(example.verifyCalls).toEqual([first.response]);
+});
 
 test('verifies a simultaneous duplicate submission only once', async ({ page, example }) => {
   example.outcomes.push('slow');

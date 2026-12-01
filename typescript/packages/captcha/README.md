@@ -283,6 +283,7 @@ To repeat the checks, build the package and run the browser suite:
 
 ```sh
 pnpm --filter @bkey/captcha build
+pnpm --filter @bkey/captcha exec playwright install chromium webkit
 pnpm --filter @bkey/captcha test siteverify-example
 ```
 
