@@ -59,6 +59,13 @@ Your server must POST `{ sitekey, clientId, clientSecret, response }` to
 matches the expected site. This consumes the result once. Keep `clientSecret`
 on your server. A widget success callback alone must not grant access.
 
+For human checks, the token expires with the original two-minute request.
+If the verification response is lost and your server has no record of success,
+request a fresh CAPTCHA for the same pending operation. Use one operation ID
+across retries and return its saved outcome if it already completed. The
+[Node server example](https://github.com/bkeyID/bkey/tree/main/typescript/packages/captcha#website-server-example)
+shows the browser and server steps.
+
 ## Sitekey policy
 
 The app owner configures the required check on the sitekey through authenticated
