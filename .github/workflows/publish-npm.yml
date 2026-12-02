@@ -279,7 +279,17 @@ jobs:
       - run: node scripts/check-pack-contents.mjs
       - name: Install CAPTCHA test browsers
         run: pnpm --filter @bkey/captcha exec playwright install --with-deps chromium webkit
-      - run: pnpm --filter @bkey/captcha test
+      - name: Test the CAPTCHA browsers
+        id: captcha-tests
+        run: pnpm --filter @bkey/captcha test
+      - name: Save CAPTCHA browser test results
+        if: ${{ !cancelled() && steps.captcha-tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: captcha-release-browser-results
+          path: typescript/packages/captcha/test-results/
+          if-no-files-found: error
+          retention-days: 14
       - run: pnpm --filter @bkey/captcha publish --access public --no-git-checks --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
