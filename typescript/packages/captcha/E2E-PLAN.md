@@ -4,6 +4,12 @@ The tests use the compiled browser SDK, QR encoder, and fixtures with controlled
 responses. The fixtures model request and verification results. They do not
 establish that a person or passport is valid.
 
+CI runs Chromium and Playwright WebKit with an iPhone 13 device profile. The
+live human check in [#117](https://github.com/bkeyID/bkey/issues/117) completed
+phone approval and website verification in Zen. The Codex in-app browser
+failed to fetch polling responses in that check. Live age verification is
+still pending.
+
 Failure cases to check:
 
 - The compact state is not 300 x 65 px, or the expanded panel clips on a phone.

@@ -242,3 +242,67 @@ jobs:
           done
           echo "::error::@bkey/login@$version published WITHOUT a provenance attestation" >&2
           exit 1
+
+  publish-captcha:
+    name: Publish @bkey/captcha to npm
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    if: startsWith(github.event.release.tag_name, 'captcha-v')
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+      - name: Tag version must match package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          version=$(node -p "require('./packages/captcha/package.json').version")
+          if [ "$TAG" != "captcha-v$version" ]; then
+            echo "Expected tag captcha-v$version for @bkey/captcha" >&2
+            exit 1
+          fi
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: node scripts/check-pack-contents.mjs
+      - name: Install CAPTCHA test browsers
+        run: pnpm --filter @bkey/captcha exec playwright install --with-deps chromium webkit
+      - name: Test the CAPTCHA browsers
+        id: captcha-tests
+        run: pnpm --filter @bkey/captcha test
+      - name: Save CAPTCHA browser test results
+        if: ${{ !cancelled() && steps.captcha-tests.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: captcha-release-browser-results
+          path: typescript/packages/captcha/test-results/
+          if-no-files-found: error
+          retention-days: 14
+      - run: pnpm --filter @bkey/captcha publish --access public --no-git-checks --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
+      - name: Verify provenance attestation attached
+        run: |
+          version=$(node -p "require('./packages/captcha/package.json').version")
+          url="https://registry.npmjs.org/-/npm/v1/attestations/@bkey%2fcaptcha@$version"
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            [ "$code" = "200" ] && { echo "provenance attestation present for @bkey/captcha@$version"; exit 0; }
+            echo "attempt $i: attestation not visible yet (HTTP $code)"
+            sleep 10
+          done
+          echo "::error::@bkey/captcha@$version published WITHOUT a provenance attestation" >&2
+          exit 1

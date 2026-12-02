@@ -10,6 +10,7 @@ Each package is released independently using **per-package tags**. CI detects th
 | `cli-v0.2.0` | `@bkey/cli` | npm |
 | `node-v0.2.0` | `@bkey/node` | npm |
 | `login-v0.1.0` | `@bkey/login` | npm |
+| `captcha-v0.1.0` | `@bkey/captcha` | npm |
 | `python-v0.2.0` | `bkey-sdk` | PyPI |
 
 ## Step-by-step
@@ -31,6 +32,9 @@ Only bump the package you're releasing:
 # For @bkey/login
 # Edit: typescript/packages/login/package.json → "version": "0.1.0"
 
+# For @bkey/captcha
+# Set the version in typescript/packages/captcha/package.json.
+
 # For bkey-sdk (Python)
 # Edit: python/pyproject.toml → version = "0.2.0"
 ```
@@ -49,6 +53,13 @@ git push
 
 ### 3. Create a GitHub release
 
+For the first CAPTCHA release, deploy the service to production and verify the
+full flow there. Start on a website, approve on a supported phone, and confirm
+the result on the website server. Record the evidence in
+[#117](https://github.com/bkeyID/bkey/issues/117) before publishing the
+`captcha-v` GitHub release. Publishing that release triggers public npm
+publication.
+
 ```bash
 # SDK release
 gh release create sdk-v0.2.0 --title "@bkey/sdk v0.2.0" --generate-notes
@@ -58,6 +69,9 @@ gh release create cli-v0.2.0 --title "@bkey/cli v0.2.0" --generate-notes
 
 # Login release
 gh release create login-v0.1.0 --title "@bkey/login v0.1.0" --generate-notes
+
+# CAPTCHA release after production verification
+gh release create captcha-v0.1.0 --title "@bkey/captcha v0.1.0" --generate-notes
 
 # Python release
 gh release create python-v0.2.0 --title "bkey-sdk v0.2.0" --generate-notes
@@ -73,6 +87,7 @@ npm view @bkey/sdk version
 npm view @bkey/cli version
 npm view @bkey/node version
 npm view @bkey/login version
+npm view @bkey/captcha version
 
 # PyPI
 pip index versions bkey-sdk
