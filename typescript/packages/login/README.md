@@ -40,7 +40,7 @@ document and use its URL as your `client_id`.)
 ### Manage a registered client
 
 The lifecycle helpers use the per-client `registrationClientUri`. For an
-anonymous client, use the one-time registration access token:
+anonymous client, use the registration access token from registration.
 
 In production, the issuer is `https://id.bkey.id`, but the backend can return a
 management URI on `https://api.bkey.id`. The SDK accepts this exact BKey host
@@ -53,33 +53,47 @@ import {
   rotateClientSecret,
   updateRegisteredClient,
   uploadRegisteredClientLogo,
+  type RegisteredClientMetadata,
 } from '@bkey/login';
 
-const management = {
-  issuer: 'https://id.bkey.id',
-  registrationClientUri,
-  managementAccessToken: registrationAccessToken!,
-};
+const saved = { registrationClientUri, registrationAccessToken, clientSecret };
 
-const current = await getRegisteredClient(management);
+function managementOptions() {
+  return {
+    issuer: 'https://id.bkey.id',
+    registrationClientUri: saved.registrationClientUri,
+    managementAccessToken: saved.registrationAccessToken,
+  };
+}
+
+function applyManagementResponse(response: RegisteredClientMetadata) {
+  saved.registrationClientUri = response.registrationClientUri;
+  saved.registrationAccessToken =
+    response.registrationAccessToken ?? saved.registrationAccessToken;
+  saved.clientSecret = response.clientSecret ?? saved.clientSecret;
+  // Save these fields together in your server-side store before the next call.
+}
+
+applyManagementResponse(await getRegisteredClient(managementOptions()));
 
 // Upload or replace the client logo after registration.
 // Node Buffer extends Uint8Array, so readFile output works directly.
 const { readFile } = await import('node:fs/promises');
 const { logoUri } = await uploadRegisteredClientLogo({
-  ...management,
+  ...managementOptions(),
   logoPng: await readFile('./logo.png'),
 });
 
-await updateRegisteredClient({
-  ...management,
+const updated = await updateRegisteredClient({
+  ...managementOptions(),
   redirectUris: ['https://yourapp.com/auth/callback/bkey'],
   postLogoutRedirectUris: ['https://yourapp.com/signed-out'],
   clientName: 'Your App',
 });
+applyManagementResponse(updated);
 
 const rotated = await rotateClientSecret({
-  ...management,
+  ...managementOptions(),
   graceHours: 24,
 });
 // Store rotated.clientSecret. It is returned only once.
@@ -98,15 +112,20 @@ upload fails, keep the client credentials and retry only the upload.
 `graceHours` defaults to `24`. Set it to `0` to stop old secrets immediately
 after a leak.
 
-RFC 7592 permits a read or update response to replace the registration access
-token or client secret. BKey does not currently rotate either credential on
-these operations. If a response includes `registrationAccessToken` or
-`clientSecret`, replace the stored credential before the next request.
+On each successful read or update, save the returned `registrationClientUri`
+with the current credentials in your server-side store. Build later requests
+from that stored value. A response can return an issuer-origin URI for a
+client whose previous URI used the API origin. Use the full URI from the
+response. The SDK rejects redirects on management requests.
+
+A read or update can also return a replacement `registrationAccessToken` or
+`clientSecret`. Keep the stored value for each credential that the response
+omits. The example uses an in-memory object to show which fields to save.
 
 Delete a registration only when you intend to deprovision it:
 
 ```ts
-await deleteRegisteredClient(management);
+await deleteRegisteredClient(managementOptions());
 ```
 
 To claim an anonymous client, send both the new owner's user or developer
@@ -117,9 +136,9 @@ import { claimRegisteredClient } from '@bkey/login';
 
 await claimRegisteredClient({
   issuer: 'https://id.bkey.id',
-  registrationClientUri,
+  registrationClientUri: saved.registrationClientUri,
   ownerAccessToken,
-  registrationAccessToken: registrationAccessToken!,
+  registrationAccessToken: saved.registrationAccessToken,
 });
 ```
 
@@ -132,7 +151,7 @@ options or replace its `managementAccessToken` before the next management call:
 
 ```ts
 const ownedManagement = {
-  ...management,
+  ...managementOptions(),
   managementAccessToken: ownerAccessToken,
 };
 
