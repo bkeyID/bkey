@@ -40,7 +40,7 @@ document and use its URL as your `client_id`.)
 ### Manage a registered client
 
 The lifecycle helpers use the per-client `registrationClientUri`. For an
-anonymous client, use the one-time registration access token:
+anonymous client, use the registration access token from registration.
 
 In production, the issuer is `https://id.bkey.id`, but the backend can return a
 management URI on `https://api.bkey.id`. The SDK accepts this exact BKey host
@@ -53,36 +53,55 @@ import {
   rotateClientSecret,
   updateRegisteredClient,
   uploadRegisteredClientLogo,
+  type RegisteredClientMetadata,
 } from '@bkey/login';
 
-const management = {
-  issuer: 'https://id.bkey.id',
-  registrationClientUri,
-  managementAccessToken: registrationAccessToken!,
-};
+const saved: Pick<
+  RegisteredClientMetadata,
+  'registrationClientUri' | 'registrationAccessToken' | 'clientSecret'
+> = { registrationClientUri, registrationAccessToken, clientSecret };
 
-const current = await getRegisteredClient(management);
+function managementOptions(managementAccessToken = saved.registrationAccessToken) {
+  if (!managementAccessToken) throw new Error('A management access token is required');
+  return {
+    issuer: 'https://id.bkey.id',
+    registrationClientUri: saved.registrationClientUri,
+    managementAccessToken,
+  };
+}
+
+function applyManagementResponse(response: RegisteredClientMetadata) {
+  saved.registrationClientUri = response.registrationClientUri;
+  saved.registrationAccessToken =
+    response.registrationAccessToken ?? saved.registrationAccessToken;
+  saved.clientSecret = response.clientSecret ?? saved.clientSecret;
+  // Save these fields together in your server-side store before the next call.
+}
+
+applyManagementResponse(await getRegisteredClient(managementOptions()));
 
 // Upload or replace the client logo after registration.
 // Node Buffer extends Uint8Array, so readFile output works directly.
 const { readFile } = await import('node:fs/promises');
 const { logoUri } = await uploadRegisteredClientLogo({
-  ...management,
+  ...managementOptions(),
   logoPng: await readFile('./logo.png'),
 });
 
-await updateRegisteredClient({
-  ...management,
+const updated = await updateRegisteredClient({
+  ...managementOptions(),
   redirectUris: ['https://yourapp.com/auth/callback/bkey'],
   postLogoutRedirectUris: ['https://yourapp.com/signed-out'],
   clientName: 'Your App',
 });
+applyManagementResponse(updated);
 
 const rotated = await rotateClientSecret({
-  ...management,
+  ...managementOptions(),
   graceHours: 24,
 });
-// Store rotated.clientSecret. It is returned only once.
+saved.clientSecret = rotated.clientSecret;
+// Save the new secret in your server-side store. It is returned only once.
 ```
 
 In a browser, `logoPng` can also be a `Blob` or `File`. The helper sends raw
@@ -98,15 +117,20 @@ upload fails, keep the client credentials and retry only the upload.
 `graceHours` defaults to `24`. Set it to `0` to stop old secrets immediately
 after a leak.
 
-RFC 7592 permits a read or update response to replace the registration access
-token or client secret. BKey does not currently rotate either credential on
-these operations. If a response includes `registrationAccessToken` or
-`clientSecret`, replace the stored credential before the next request.
+On each successful read or update, save the returned `registrationClientUri`
+with the current credentials in your server-side store. Build later requests
+from that stored value. A response can return an issuer-origin URI for a
+client whose previous URI used the API origin. Use the full URI from the
+response. The SDK rejects redirects on management requests.
+
+A read or update can also return a replacement `registrationAccessToken` or
+`clientSecret`. Keep the stored value for each credential that the response
+omits. The example uses an in-memory object to show which fields to save.
 
 Delete a registration only when you intend to deprovision it:
 
 ```ts
-await deleteRegisteredClient(management);
+await deleteRegisteredClient(managementOptions());
 ```
 
 To claim an anonymous client, send both the new owner's user or developer
@@ -115,28 +139,24 @@ dashboard access token and the registration access token:
 ```ts
 import { claimRegisteredClient } from '@bkey/login';
 
-await claimRegisteredClient({
+const claimed = await claimRegisteredClient({
   issuer: 'https://id.bkey.id',
-  registrationClientUri,
+  registrationClientUri: saved.registrationClientUri,
   ownerAccessToken,
-  registrationAccessToken: registrationAccessToken!,
+  registrationAccessToken: managementOptions().managementAccessToken,
 });
+delete saved.registrationAccessToken;
+applyManagementResponse(claimed);
 ```
 
-Claiming revokes the registration access token. After a claim, pass the owner's
-user or developer dashboard token as `managementAccessToken` for later
-management calls.
-
-The SDK does not change an existing management options object. Create new
-options or replace its `managementAccessToken` before the next management call:
+Claiming revokes the registration access token. Remove it from your store and
+save the URI returned by the claim. For later management calls, build options
+from the saved URI and pass the owner's user or developer dashboard token.
 
 ```ts
-const ownedManagement = {
-  ...management,
-  managementAccessToken: ownerAccessToken,
-};
-
-await getRegisteredClient(ownedManagement);
+applyManagementResponse(
+  await getRegisteredClient(managementOptions(ownerAccessToken)),
+);
 ```
 
 ## 2a. Next.js / Auth.js — the 5-line version
