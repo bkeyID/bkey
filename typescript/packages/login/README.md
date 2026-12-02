@@ -56,13 +56,17 @@ import {
   type RegisteredClientMetadata,
 } from '@bkey/login';
 
-const saved = { registrationClientUri, registrationAccessToken, clientSecret };
+const saved: Pick<
+  RegisteredClientMetadata,
+  'registrationClientUri' | 'registrationAccessToken' | 'clientSecret'
+> = { registrationClientUri, registrationAccessToken, clientSecret };
 
-function managementOptions() {
+function managementOptions(managementAccessToken = saved.registrationAccessToken) {
+  if (!managementAccessToken) throw new Error('A management access token is required');
   return {
     issuer: 'https://id.bkey.id',
     registrationClientUri: saved.registrationClientUri,
-    managementAccessToken: saved.registrationAccessToken,
+    managementAccessToken,
   };
 }
 
@@ -96,7 +100,8 @@ const rotated = await rotateClientSecret({
   ...managementOptions(),
   graceHours: 24,
 });
-// Store rotated.clientSecret. It is returned only once.
+saved.clientSecret = rotated.clientSecret;
+// Save the new secret in your server-side store. It is returned only once.
 ```
 
 In a browser, `logoPng` can also be a `Blob` or `File`. The helper sends raw
@@ -134,28 +139,24 @@ dashboard access token and the registration access token:
 ```ts
 import { claimRegisteredClient } from '@bkey/login';
 
-await claimRegisteredClient({
+const claimed = await claimRegisteredClient({
   issuer: 'https://id.bkey.id',
   registrationClientUri: saved.registrationClientUri,
   ownerAccessToken,
-  registrationAccessToken: saved.registrationAccessToken,
+  registrationAccessToken: managementOptions().managementAccessToken,
 });
+delete saved.registrationAccessToken;
+applyManagementResponse(claimed);
 ```
 
-Claiming revokes the registration access token. After a claim, pass the owner's
-user or developer dashboard token as `managementAccessToken` for later
-management calls.
-
-The SDK does not change an existing management options object. Create new
-options or replace its `managementAccessToken` before the next management call:
+Claiming revokes the registration access token. Remove it from your store and
+save the URI returned by the claim. For later management calls, build options
+from the saved URI and pass the owner's user or developer dashboard token.
 
 ```ts
-const ownedManagement = {
-  ...managementOptions(),
-  managementAccessToken: ownerAccessToken,
-};
-
-await getRegisteredClient(ownedManagement);
+applyManagementResponse(
+  await getRegisteredClient(managementOptions(ownerAccessToken)),
+);
 ```
 
 ## 2a. Next.js / Auth.js — the 5-line version
