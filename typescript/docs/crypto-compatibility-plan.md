@@ -2,7 +2,7 @@
 
 [Issue #169](https://github.com/bkeyID/bkey/issues/169) tracks this proposal.
 The current behavior below comes from SDK commit `09e54ff`.
-Review vault changes with the service owners in
+Review vault changes with Tim Harsch and Fabian Baier in
 [backend #937](https://github.com/bkeyID/bkey-id-backend/issues/937),
 [Flutter #772](https://github.com/bkeyID/bkey-id-mobile/issues/772) and
 [Apple #374](https://github.com/bkeyID/bshield-ios/issues/374). Token verification
@@ -63,8 +63,11 @@ Harsch and update the package engines and public support docs before release.
 4. Roll out backend policy before requiring it. Ship readers in legacy mode
    for older origins during the compatibility phase. The authenticated CLI
    release sets the default by vault-service origin. Legacy mode for a custom
-   origin requires explicit configuration. An origin that supports protected
-   writes defaults to requiring peer pairing. Missing state on a new install
+   origin requires explicit configuration. Keep the origin in legacy mode until Flutter and BShield iOS have both
+   shipped pairing and the service enforces minimum versions that support it.
+   Verify that supported users on that origin can install those versions
+   before enabling the pairing requirement. Until then, defer account cutover
+   and keep store, proxy and wrap available through the existing routes. Missing state on a new install
    sends the user to pairing. It cannot turn on legacy mode. Enable the
    protected origin policy in an authenticated release before allowing
    protected account cutover on that origin. The origin policy and highest
@@ -72,10 +75,11 @@ Harsch and update the package engines and public support docs before release.
    pair again with an authorized phone. Refuse signed policy below the protected
    origin floor even with no saved pair. Never infer legacy policy from an HTTP
    error, a missing peer statement or a failed signature.
-5. Enforce the protected minimum at both endpoints. The phone, which has its
-   own account policy, refuses legacy access approval and legacy store for an
-   account that requires the new format. The backend refuses the same legacy
-   routes and returns an upgrade-and-pair error. Confirm that released
+5. Apply this minimum to the CLI vault store and access routes at both
+   endpoints. For a protected account, the phone refuses legacy CLI requests
+   and the backend returns an upgrade-and-pair error. Desktop store, credential
+   import and sealed asks keep their own route policies and v2 parsers. Bind
+   each approval to its operation so those routes cannot fulfill a CLI request. Confirm that released
    `bkey proxy`, `bkey wrap` and `bkey vault store` show actionable guidance.
    Keep legacy routes only for eligible accounts during the transition.
    Retire them once supported clients can perform each operation on the new
@@ -111,8 +115,8 @@ phone to commit the new account minimum to durable local state and return a
 signed acknowledgement. Verify these acknowledgements against the trusted
 enrollment keys. A relay-provided device list alone cannot establish that every
 authorized device has acknowledged. If enrollment or policy cannot be verified,
-defer cutover or revoke unconfirmed devices and rotate the affected keys. An offline phone has to confirm
-the minimum before it can remain authorized. If the paired phone is unavailable,
+defer cutover or revoke unconfirmed devices and rotate the affected keys. An offline
+phone has to confirm the minimum before it can remain authorized. If the paired phone is unavailable,
 the operation waits. The backend cannot pick a different phone or recover the
 pin.
 
@@ -141,7 +145,7 @@ compatible package release before the issuer signs with it.
 ## Repeatable compatibility run
 
 Use built packages and the normal CLI commands against an isolated backend
-and a compatible phone test build or a service-owner-approved synthetic peer.
+and a compatible phone test build or a synthetic peer approved by Tim Harsch and Fabian Baier.
 Use a local OIDC issuer with test keys for the independent token cases. Start
 each run with disposable accounts and a fresh key cache or record which cases
 reuse it.
@@ -150,7 +154,8 @@ reuse it.
 | --- | --- |
 | Released CLI and legacy service | Store a synthetic value and request access through both `bkey proxy` and `bkey wrap`. Check approved use at a controlled destination and in a child process. Denial and expiry do not use the value. |
 | Reader-first rollout | A candidate build in legacy mode works with today's backend through store, proxy and wrap. The same build works in the explicit legacy configuration until the authenticated release enables protected mode for that service origin. Missing policy after that point prompts pairing or stops the operation. |
-| Candidate CLI and compatible service | Store and use the value with the agreed suite. Compare the emitted envelope and decrypted result against the shared fixtures. Verify a legacy-only peer still works while policy allows it. |
+| Candidate CLI and compatible service | Store and use the value with the agreed suite. Compare the emitted envelope and decrypted result against the shared fixtures. Before the origin cutover, test store, proxy and wrap with each phone app on a released build that cannot pair. After cutover, verify both supported apps can pair, including for previously unmigrated accounts. Verify a below-minimum app receives upgrade guidance. |
+| Other v2 operations | After CLI cutover, complete Desktop store, credential import (when enabled) and a sealed ask. Verify none can complete a pending CLI operation. |
 | SDK transport | Call the built SDK directly against both service versions. Assert that legacy responses keep their existing shapes and that candidate capability and envelope fields reach the caller through the versioned methods. |
 | Refusal | Reject missing, stripped or stale policy, unknown format fields, oversized input, an unknown envelope or key, a mismatched request or signed selection, a modified ciphertext, and a legacy substitution after selecting the required new format. A fresh or reinstalled CLI obtains the same minimum through direct pairing. The phone refuses a legacy request for a protected account even if the relay forwards it. A released CLI sees upgrade-and-pair guidance. The CLI does not forward the value or retry with an older suite. |
 | Relay trust | With a synthetic relay, substitute a phone encryption key and a backend-issued legacy permission after both first pairing and CLI reinstall. Reject both before storing plaintext or producing an approved access response. Verify that a stale phone-signed policy and a request without the paired CLI signature fail. Keep an authorized phone offline during cutover and verify the cutover waits for its signed acknowledgement or revocation and key rotation. Reinstall the CLI and verify it refuses a signed reply below its protected origin floor without cached policy. |
@@ -159,5 +164,5 @@ reuse it.
 Attach a redacted result file to #169 with the commands, commit and package
 versions, runtime, client and service build IDs, fixture digests, and
 per-case results. This planning change supplies the contract and test
-requirements. The new-format run depends on service-owner agreement and a
+requirements. The new-format run depends on agreement with Tim Harsch and Fabian Baier and a
 compatible staging implementation.
