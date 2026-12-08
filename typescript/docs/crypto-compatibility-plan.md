@@ -63,12 +63,14 @@ Harsch and update the package engines and public support docs before release.
 4. Roll out backend policy before requiring it. Ship readers in legacy mode
    for older origins during the compatibility phase. The authenticated CLI
    release sets the default by vault-service origin. Legacy mode for a custom
-   origin requires explicit configuration. Keep the origin in legacy mode until Flutter and BShield iOS have both
+   origin requires explicit configuration. Keep the origin in legacy mode until
+   Flutter and BShield iOS have both
    shipped pairing and the service enforces minimum versions that support it.
    Verify that supported users on that origin can install those versions
    before enabling the pairing requirement. Until then, defer account cutover
-   and keep store, proxy and wrap available through the existing routes. Missing state on a new install
-   sends the user to pairing. It cannot turn on legacy mode. Enable the
+   and keep store, proxy and wrap available through the existing routes, even
+   on a fresh CLI install. Once the origin requires protected mode, missing
+   state on a new install sends the user to pairing. Enable the
    protected origin policy in an authenticated release before allowing
    protected account cutover on that origin. The origin policy and highest
    minimum for a protected pair survive in trusted client state. On reinstall,
@@ -79,7 +81,8 @@ Harsch and update the package engines and public support docs before release.
    endpoints. For a protected account, the phone refuses legacy CLI requests
    and the backend returns an upgrade-and-pair error. Desktop store, credential
    import and sealed asks keep their own route policies and v2 parsers. Bind
-   each approval to its operation so those routes cannot fulfill a CLI request. Confirm that released
+   each approval to its operation so those routes cannot fulfill a CLI request.
+   Confirm that released
    `bkey proxy`, `bkey wrap` and `bkey vault store` show actionable guidance.
    Keep legacy routes only for eligible accounts during the transition.
    Retire them once supported clients can perform each operation on the new
@@ -154,7 +157,7 @@ reuse it.
 | --- | --- |
 | Released CLI and legacy service | Store a synthetic value and request access through both `bkey proxy` and `bkey wrap`. Check approved use at a controlled destination and in a child process. Denial and expiry do not use the value. |
 | Reader-first rollout | A candidate build in legacy mode works with today's backend through store, proxy and wrap. The same build works in the explicit legacy configuration until the authenticated release enables protected mode for that service origin. Missing policy after that point prompts pairing or stops the operation. |
-| Candidate CLI and compatible service | Store and use the value with the agreed suite. Compare the emitted envelope and decrypted result against the shared fixtures. Before the origin cutover, test store, proxy and wrap with each phone app on a released build that cannot pair. After cutover, verify both supported apps can pair, including for previously unmigrated accounts. Verify a below-minimum app receives upgrade guidance. |
+| Candidate CLI and compatible service | Store and use the value with the agreed suite. Compare the emitted envelope and decrypted result against the shared fixtures. Before the origin cutover, use a fresh CLI install to test store, proxy and wrap with each phone app on a released build that cannot pair. After cutover, verify both supported apps can pair, including for previously unmigrated accounts. Verify a below-minimum app receives upgrade guidance. |
 | Other v2 operations | After CLI cutover, complete Desktop store, credential import (when enabled) and a sealed ask. Verify none can complete a pending CLI operation. |
 | SDK transport | Call the built SDK directly against both service versions. Assert that legacy responses keep their existing shapes and that candidate capability and envelope fields reach the caller through the versioned methods. |
 | Refusal | Reject missing, stripped or stale policy, unknown format fields, oversized input, an unknown envelope or key, a mismatched request or signed selection, a modified ciphertext, and a legacy substitution after selecting the required new format. A fresh or reinstalled CLI obtains the same minimum through direct pairing. The phone refuses a legacy request for a protected account even if the relay forwards it. A released CLI sees upgrade-and-pair guidance. The CLI does not forward the value or retry with an older suite. |
