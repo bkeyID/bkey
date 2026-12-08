@@ -65,11 +65,13 @@ Harsch and update the package engines and public support docs before release.
    release sets the default by vault-service origin. Legacy mode for a custom
    origin requires explicit configuration. An origin that supports protected
    writes defaults to requiring peer pairing. Missing state on a new install
-   sends the user to pairing. It cannot turn on legacy mode. The origin policy
-   and the highest minimum for a protected pair survive in trusted client
-   state. A user who reinstalls the CLI pairs again to obtain the minimum from
-   the enrolled phone. Never infer legacy policy from an HTTP error, a missing
-   peer statement or a failed signature.
+   sends the user to pairing. It cannot turn on legacy mode. Enable the
+   protected origin policy in an authenticated release before allowing
+   protected account cutover on that origin. The origin policy and highest
+   minimum for a protected pair survive in trusted client state. On reinstall,
+   pair again with an authorized phone. Refuse signed policy below the protected
+   origin floor even with no saved pair. Never infer legacy policy from an HTTP
+   error, a missing peer statement or a failed signature.
 5. Enforce the protected minimum at both endpoints. The phone, which has its
    own account policy, refuses legacy access approval and legacy store for an
    account that requires the new format. The backend refuses the same legacy
@@ -104,10 +106,15 @@ the response. Backend responses can carry the signed statements but cannot give
 permission to lower either client's minimum. Both clients refuse older policy
 and unsigned key replacements. Verify key rotation with the existing trusted
 binding or repeat the direct pairing after recovery. Keep the protected minimum
-through rotation and re-enrollment. Before raising the recipient minimum,
-upgrade its authorized phones or revoke their access to protected keys. A
-legacy phone must not be able to approve a protected operation if the relay
-ignores the service's minimum. If the phone is unavailable, the operation waits. The backend cannot pick a different phone or recover the pin.
+through rotation and re-enrollment. Before cutover, require every authorized
+phone to commit the new account minimum to durable local state and return a
+signed acknowledgement. Verify these acknowledgements against the trusted
+enrollment keys. A relay-provided device list alone cannot establish that every
+authorized device has acknowledged. If enrollment or policy cannot be verified,
+defer cutover or revoke unconfirmed devices and rotate the affected keys. An offline phone has to confirm
+the minimum before it can remain authorized. If the paired phone is unavailable,
+the operation waits. The backend cannot pick a different phone or recover the
+pin.
 
 The Python SDK's [current vault methods](../../python/bkey/client.py) have no
 client-side vault encryption. Track its support or explicit exclusion before
@@ -146,7 +153,7 @@ reuse it.
 | Candidate CLI and compatible service | Store and use the value with the agreed suite. Compare the emitted envelope and decrypted result against the shared fixtures. Verify a legacy-only peer still works while policy allows it. |
 | SDK transport | Call the built SDK directly against both service versions. Assert that legacy responses keep their existing shapes and that candidate capability and envelope fields reach the caller through the versioned methods. |
 | Refusal | Reject missing, stripped or stale policy, unknown format fields, oversized input, an unknown envelope or key, a mismatched request or signed selection, a modified ciphertext, and a legacy substitution after selecting the required new format. A fresh or reinstalled CLI obtains the same minimum through direct pairing. The phone refuses a legacy request for a protected account even if the relay forwards it. A released CLI sees upgrade-and-pair guidance. The CLI does not forward the value or retry with an older suite. |
-| Relay trust | With a synthetic relay, substitute a phone encryption key and a backend-issued legacy permission after both first pairing and CLI reinstall. Reject both before storing plaintext or producing an approved access response. Verify that a stale phone-signed policy and a request without the paired CLI signature fail. |
+| Relay trust | With a synthetic relay, substitute a phone encryption key and a backend-issued legacy permission after both first pairing and CLI reinstall. Reject both before storing plaintext or producing an approved access response. Verify that a stale phone-signed policy and a request without the paired CLI signature fail. Keep an authorized phone offline during cutover and verify the cutover waits for its signed acknowledgement or revocation and key rotation. Reinstall the CLI and verify it refuses a signed reply below its protected origin floor without cached policy. |
 | Tokens with the legacy and candidate issuer | Node, Auth.js and the framework-independent login callback accept supported tokens and preserve their issuer, key and claim checks. Reject a modified token, unsupported algorithm or key, and a valid token from an unexpected issuer or audience. Include a signing key rotation within the agreed overlap. |
 
 Attach a redacted result file to #169 with the commands, commit and package
