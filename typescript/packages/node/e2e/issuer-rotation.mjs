@@ -8,6 +8,7 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { BKeyAuthError, verifyToken } from '@bkey/node';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -71,11 +72,31 @@ try {
   await check('retired', original, refresh, 'jwks_fetch_failed');
   await check('after rotation', replacement, refresh);
 
+  // Check a positive lifetime without resetting the cache or forcing a refresh.
+  const shortCache = { ...options, jwksCacheMaxAge: 2 };
+  const beforeExpiry = reads;
+  keys = overlap;
+  await check('expiry overlap', original, shortCache);
+  keys = [next.jwk];
+  await check('cached before expiry', original, shortCache);
+  assert.equal(reads, beforeExpiry + 1, 'keep the cached key until expiry');
+
+  await delay(shortCache.jwksCacheMaxAge * 1000 + 100);
+  await check('retired after expiry', original, shortCache, 'jwks_fetch_failed');
+  assert.equal(reads, beforeExpiry + 2, 'refresh the expired key set once');
+  await check('replacement after expiry', replacement, shortCache);
+
+  // Change only the signature bytes of the local issuer's replacement token.
+  const [header, payload, signature] = replacement.split('.');
+  const changed = Buffer.from(signature, 'base64url');
+  changed[0] ^= 1;
+  const badSignature = [header, payload, changed.toString('base64url')].join('.');
   const wrongIssuer = await next.issue({ ...claims, iss: 'https://other.invalid' });
   const wrongAudience = await next.issue({ ...claims, aud: 'other-app' });
   const unsupported = await other.issue(claims);
   async function checkPolicy(source, config) {
     await check(source + ' valid', replacement, config);
+    await check(source + ' changed signature', badSignature, config, 'invalid_signature');
     await check(source + ' issuer', wrongIssuer, config, 'invalid_issuer');
     await check(source + ' audience', wrongAudience, config, 'invalid_audience');
     await check(source + ' ES256', unsupported, config, 'invalid_signature');
