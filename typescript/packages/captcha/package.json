@@ -33,7 +33,7 @@
     "qrcode": "^1.5.4"
   },
   "devDependencies": {
-    "@playwright/test": "^1.65.2",
+    "@playwright/test": "^1.66.0",
     "@types/qrcode": "^1.5.5",
     "esbuild": "^0.28.2",
     "jsqr": "^1.4.0",
