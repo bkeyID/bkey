@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 
 import { BKeyAuthError, verifyToken } from '@bkey/node';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
@@ -62,7 +63,8 @@ try {
   // A zero lifetime selects a separate fetcher and forces a refresh on each call.
   const refresh = { ...options, jwksCacheMaxAge: 0 };
   await check('before rotation', original, refresh);
-  keys = [first.jwk, next.jwk];
+  const overlap = [first.jwk, next.jwk];
+  keys = overlap;
   await check('overlap first', original, refresh);
   await check('overlap next', replacement, refresh);
   keys = [next.jwk];
@@ -72,27 +74,34 @@ try {
   const wrongIssuer = await next.issue({ ...claims, iss: 'https://other.invalid' });
   const wrongAudience = await next.issue({ ...claims, aud: 'other-app' });
   const unsupported = await other.issue(claims);
-  const inline = { ...options, jwks: { keys } };
+  async function checkPolicy(source, config) {
+    await check(source + ' valid', replacement, config);
+    await check(source + ' issuer', wrongIssuer, config, 'invalid_issuer');
+    await check(source + ' audience', wrongAudience, config, 'invalid_audience');
+    await check(source + ' ES256', unsupported, config, 'invalid_signature');
+  }
+
   const beforeInline = reads;
-  await check('inline valid', replacement, inline);
+  const both = { ...options, jwks: { keys: overlap } };
+  await check('inline overlap first', original, both);
+  await check('inline overlap next', replacement, both);
+  const inline = { ...options, jwks: { keys } };
   await check('inline retired', original, inline, 'jwks_fetch_failed');
-  await check('inline ES256', unsupported, inline, 'invalid_signature');
-  await check('inline issuer', wrongIssuer, inline, 'invalid_issuer');
-  await check('inline audience', wrongAudience, inline, 'invalid_audience');
+  await checkPolicy('inline', inline);
   assert.equal(reads, beforeInline, 'inline verification must stay offline');
 
   // Publish the ES256 key so a missing key cannot explain the refusal.
   keys = [next.jwk, other.jwk];
-  const mixed = { ...options, jwksCacheMaxAge: 300 };
   const beforeMixed = reads;
-  await check('remote valid', replacement, mixed);
-  assert.equal(reads, beforeMixed + 1, 'load the mixed key set');
-  await check('remote issuer', wrongIssuer, mixed, 'invalid_issuer');
-  await check('remote audience', wrongAudience, mixed, 'invalid_audience');
-  await check('remote ES256', unsupported, mixed, 'invalid_signature');
+  await checkPolicy('remote', { ...options, jwksCacheMaxAge: 300 });
+  assert.equal(reads, beforeMixed + 1, 'load the mixed key set once');
 } finally {
   server.close();
   server.closeAllConnections();
+}
+
+function sha256(url) {
+  return createHash('sha256').update(readFileSync(url)).digest('hex');
 }
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
@@ -101,6 +110,16 @@ console.log(JSON.stringify({
   package: pkg.name + '@' + pkg.version,
   runtime: process.version,
   issuer: 'loopback',
-  issuerScriptSha256: createHash('sha256').update(readFileSync(new URL(import.meta.url))).digest('hex'),
+  commands: [
+    'cd typescript',
+    'pnpm install --frozen-lockfile',
+    'pnpm --filter @bkey/node build',
+    'node packages/node/e2e/issuer-rotation.mjs',
+  ],
+  jose: createRequire(import.meta.url)('jose/package.json').version,
+  issuerScriptSha256: sha256(new URL(import.meta.url)),
+  verifierSha256: Object.fromEntries(['index.js', 'verify.js', 'jwks.js', 'types.js'].map(
+    file => [file, sha256(new URL('../dist/' + file, import.meta.url))],
+  )),
   results,
 }, null, 2));
