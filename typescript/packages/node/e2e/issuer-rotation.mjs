@@ -78,13 +78,16 @@ try {
   keys = overlap;
   await check('expiry overlap', original, shortCache);
   keys = [next.jwk];
+  const halfLifetimeMs = shortCache.jwksCacheMaxAge * 1000 / 2;
+  await delay(halfLifetimeMs);
   await check('cached before expiry', original, shortCache);
   assert.equal(reads, readsBeforeCacheFill + 1, 'keep the cached key until expiry');
 
-  await delay(shortCache.jwksCacheMaxAge * 1000 + 100);
+  await delay(halfLifetimeMs + 100);
   await check('retired after expiry', original, shortCache, 'jwks_fetch_failed');
   assert.equal(reads, readsBeforeCacheFill + 2, 'refresh the expired key set once');
   await check('replacement after expiry', replacement, shortCache);
+  assert.equal(reads, readsBeforeCacheFill + 2, 'reuse the refreshed key set');
 
   // Change only the signature bytes of the local issuer's replacement token.
   const [header, payload, signature] = replacement.split('.');
