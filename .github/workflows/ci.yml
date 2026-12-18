@@ -38,6 +38,16 @@ jobs:
       # bump can raise the real floor again with nothing going red.
       - run: node scripts/check-engines.mjs
       - run: pnpm build
+      - name: Verify Node token signing key rotation
+        run: |
+          mkdir -p test-results
+          node packages/node/e2e/issuer-rotation.mjs > test-results/node-issuer.json
+      - name: Save Node issuer results
+        uses: actions/upload-artifact@v7
+        with:
+          name: node-issuer-${{ matrix.node-version }}
+          path: typescript/test-results/node-issuer.json
+          if-no-files-found: error
       - name: Verify CLI device approval QR codes
         run: |
           mkdir -p test-results
