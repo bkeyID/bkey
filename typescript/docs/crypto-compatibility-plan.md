@@ -145,6 +145,24 @@ and stale metadata with a known issuer. Measure the token size against the
 supported server stacks. A new signing policy needs deliberate opt-in and a
 compatible package release before the issuer signs with it.
 
+### Check Node signing key rotation
+
+From `typescript/`, run the built verifier against a temporary local issuer.
+
+```sh
+pnpm install --frozen-lockfile
+pnpm --filter @bkey/node build
+node packages/node/e2e/issuer-rotation.mjs > ../node-issuer.json
+```
+
+Use the report only on exit 0. CI saves it as `node-issuer-22` and
+`node-issuer-24`. Each run uses fresh test keys. It checks default cache reuse,
+then sets the cache lifetime to zero to check both Ed25519 keys during overlap
+and refusal of the retired key after refresh. It also checks issuer, audience
+and algorithm restrictions with inline and remote keys. This covers the current
+Node contract. Natural cache expiry, the login integrations and any future
+signature format still need separate checks.
+
 ## Repeatable compatibility run
 
 Use built packages and the normal CLI commands against an isolated backend
