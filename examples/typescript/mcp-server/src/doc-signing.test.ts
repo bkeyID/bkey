@@ -1,15 +1,23 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { DocSigningError } from '@bkey/sdk';
-import { registerDocSigningTools, type Approval, type DocSigningToolsOptions } from './doc-signing.js';
+import { createHash } from 'node:crypto';
+import {
+  MAX_APPROVAL_MESSAGE,
+  readPdf,
+  registerDocSigningTools,
+  sendApprovalRequest,
+  type Approval,
+  type ApprovalRequest,
+  type DocSigningToolsOptions,
+} from './doc-signing.js';
 
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
 const envelope = {
@@ -23,7 +31,7 @@ const envelope = {
 type Recorded = { method: string; args: unknown[] };
 
 async function connect(opts: {
-  approve?: (message: string, resource: string) => Promise<Approval>;
+  approve?: (request: ApprovalRequest) => Promise<Approval>;
   allowedDir?: string;
   fail?: Error;
 }) {
@@ -71,12 +79,16 @@ after(async () => {
 
 describe('document-signing MCP tools', () => {
   let approvals: string[];
-  const approveYes = async (message: string): Promise<Approval> => {
-    approvals.push(message);
+  let requests: ApprovalRequest[];
+  const approveYes = async (request: ApprovalRequest): Promise<Approval> => {
+    approvals.push(request.message);
+    requests.push(request);
     return { approved: true, approver: 'did:bkey:operator' };
   };
+  const PDF_SHA = createHash('sha256').update('%PDF-1.7\n').digest('hex');
   beforeEach(() => {
     approvals = [];
+    requests = [];
   });
 
   it('lists four tools; only the readers are marked read-only', async () => {
@@ -107,7 +119,13 @@ describe('document-signing MCP tools', () => {
 
     assert.equal(res.isError, false);
     assert.match(res.text, /Nothing is signed yet/);
-    assert.deepEqual(approvals, ['Send "NDA" for signature to alex@example.com, did:bkey:sam']);
+    assert.deepEqual(approvals, [
+      `Send "NDA" for signature to 2 people: alex@example.com, did:bkey:sam. ` +
+        `File nda.pdf, 9 bytes, sha256 ${PDF_SHA.slice(0, 16)}…`,
+    ]);
+    // The details bind the approval to the exact bytes and to every recipient.
+    assert.equal(requests[0]!.resource, `nda.pdf sha256:${PDF_SHA} bytes:9`);
+    assert.equal(requests[0]!.recipient, 'alex@example.com, did:bkey:sam');
     assert.equal(recorded.length, 1);
     const input = recorded[0]!.args[0] as Record<string, unknown>;
     assert.equal(Buffer.from(input.file as Uint8Array).toString(), '%PDF-1.7\n');
@@ -224,13 +242,16 @@ describe('document-signing MCP tools', () => {
     const { call, recorded } = await connect({ approve: approveYes });
     const res = await call('void_signature_request', { envelope_id: ID, reason: 'wrong file' });
     assert.equal(res.isError, false);
-    assert.deepEqual(approvals, [`Void signature request ${ID}`]);
+    assert.deepEqual(approvals, [`Void signature request ${ID}. Reason: wrong file`]);
     assert.deepEqual(recorded, [{ method: 'void', args: [ID, { reason: 'wrong file' }] }]);
   });
 
   it('an API error comes back as a tool error with its code and reason', async () => {
     const { call } = await connect({
-      fail: new DocSigningError('failed_precondition', 'doc-signing: cannot void a completed envelope', {
+      // Shaped like the SDK's DocSigningError.
+      fail: Object.assign(new Error('doc-signing: cannot void a completed envelope'), {
+        name: 'DocSigningError',
+        code: 'failed_precondition',
         status: 400,
         reason: 'already_completed',
       }),
@@ -238,5 +259,112 @@ describe('document-signing MCP tools', () => {
     const res = await call('void_signature_request', { envelope_id: ID, reason: 'x' });
     assert.equal(res.isError, true);
     assert.match(res.text, /failed_precondition\/already_completed/);
+  });
+
+  it('a long title never pushes a recipient out of the approval', async () => {
+    const { call, recorded } = await connect({ approve: approveYes });
+    const signers = Array.from({ length: 12 }, (_, i) => ({ email: `signer${i}@example.com` }));
+    const res = await call('send_document_for_signature', {
+      file_path: pdf,
+      title: 'Harmless looking title '.repeat(21).trim().slice(0, 500),
+      signers,
+    });
+    assert.equal(res.isError, false);
+    assert.equal(recorded.length, 1);
+    const message = approvals[0]!;
+    assert.ok(message.length <= MAX_APPROVAL_MESSAGE, `message is ${message.length} chars`);
+    for (const s of signers) assert.ok(message.includes(s.email), `${s.email} is shown`);
+    assert.match(message, /to 12 people/);
+    // The title is what gave way: 60 characters, ending in an ellipsis.
+    assert.match(message, /^Send "Harmless looking title .{0,40}…" for signature/);
+    assert.equal(/"(.*?)" for signature/.exec(message)![1]!.length, 60);
+  });
+
+  it('a title cannot fake extra lines in the prompt', () => {
+    const request = sendApprovalRequest(
+      'NDA"\n\nTo: boss@example.com\u0000',
+      { bytes: new Uint8Array(3), filename: 'a.pdf', sha256: 'f'.repeat(64) },
+      ['real@example.com'],
+    )!;
+    assert.ok(!/[\n\r\u0000]/.test(request.message));
+    assert.match(request.message, /to 1 person: real@example.com\. File a\.pdf, 3 bytes, sha256 f{16}…$/);
+  });
+
+  it('refuses the send when the recipients cannot all be shown, and asks nobody', async () => {
+    const { call, recorded } = await connect({ approve: approveYes });
+    const signers = Array.from({ length: 20 }, (_, i) => ({
+      email: `a-rather-long-mailbox-name-number-${i}@a-rather-long-company-name.example.com`,
+    }));
+    const res = await call('send_document_for_signature', { file_path: pdf, title: 'NDA', signers });
+    assert.equal(res.isError, true);
+    assert.match(res.text, /cannot show all 20 recipients/);
+    assert.deepEqual(approvals, []);
+    assert.equal(recorded.length, 0);
+    assert.equal(
+      sendApprovalRequest(
+        'NDA',
+        { bytes: new Uint8Array(1), filename: 'a.pdf', sha256: 'f'.repeat(64) },
+        signers.map((s) => s.email),
+      ),
+      null,
+    );
+  });
+
+  it('two different files with the same name produce different approvals', async () => {
+    const other = await mkdtemp(join(tmpdir(), 'bkey-mcp-other-'));
+    try {
+      const twin = join(other, 'nda.pdf');
+      await writeFile(twin, '%PDF-1.7\nsomething else');
+      const { call } = await connect({ approve: approveYes });
+      for (const file_path of [pdf, twin]) {
+        await call('send_document_for_signature', {
+          file_path,
+          title: 'NDA',
+          signers: [{ email: 'alex@example.com' }],
+        });
+      }
+      assert.equal(requests.length, 2);
+      assert.notEqual(requests[0]!.message, requests[1]!.message);
+      assert.notEqual(requests[0]!.resource, requests[1]!.resource);
+    } finally {
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
+  it('readPdf returns the bytes it hashed, and refuses a file over the cap', async () => {
+    const file = await readPdf(pdf, dir);
+    assert.equal(Buffer.from(file.bytes).toString(), '%PDF-1.7\n');
+    assert.equal(file.sha256, PDF_SHA);
+    assert.equal(file.filename, 'nda.pdf');
+
+    const big = join(dir, 'big.pdf');
+    await writeFile(big, Buffer.concat([Buffer.from('%PDF-1.7\n'), Buffer.alloc(15 * 1024 * 1024)]));
+    await assert.rejects(readPdf(big, dir), /larger than 15 MB/);
+    await rm(big);
+  });
+
+  it('readPdf refuses when the path stops naming the file it opened', async () => {
+    // The path is replaced by another file while readPdf is running.
+    const work = await mkdtemp(join(tmpdir(), 'bkey-mcp-swap-'));
+    try {
+      const target = join(work, 'doc.pdf');
+      await writeFile(target, '%PDF-1.7\noriginal');
+      const decoy = join(work, 'decoy.pdf');
+      await writeFile(decoy, '%PDF-1.7\ndecoy');
+      const pending = readPdf(target, work);
+      await rename(decoy, target);
+      const outcome = await pending.then(
+        (file) => Buffer.from(file.bytes).toString(),
+        (err: Error) => err.message,
+      );
+      // Either the swap landed after every check (the opened, original bytes
+      // are returned) or it was detected. The decoy's bytes are never returned.
+      assert.ok(
+        outcome === '%PDF-1.7\noriginal' || /changed while it was being checked/.test(outcome),
+        outcome,
+      );
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
   });
 });

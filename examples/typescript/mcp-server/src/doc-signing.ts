@@ -12,24 +12,71 @@
  * gate as `deploy_to_production`.
  */
 
-import { readFile, realpath, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { open, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, sep } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { DocSigningError, type BKey, type Envelope } from '@bkey/sdk';
 import { z } from 'zod';
 
-type DocSigning = BKey['docSigning'];
+// The part of `bkey.docSigning` (@bkey/sdk 0.3.0 and later) these tools use,
+// written out here so the example builds against whichever SDK is installed.
+// With an older SDK, index.ts finds no `docSigning` and leaves the tools off.
+
+type EnvelopeStatus = 'draft' | 'active' | 'finalizing' | 'completed' | 'voided' | 'expired' | 'failed';
+
+export interface EnvelopeView {
+  id: string;
+  title: string;
+  status: string;
+  createdAt?: string;
+  expiresAt?: string | null;
+  completedAt?: string | null;
+  voidedAt?: string | null;
+  signers?: {
+    signerName?: string | null;
+    signerEmail?: string | null;
+    signerDid?: string | null;
+    role?: string;
+    status: string;
+    signedAt?: string | null;
+    rejectedAt?: string | null;
+  }[];
+}
+
+export interface DocSigningApi {
+  sendForSignature(input: {
+    file: Uint8Array;
+    filename: string;
+    title?: string;
+    signingOrder?: 'parallel' | 'sequential';
+    signers: { signerDid?: string; signerEmail?: string; signerName?: string; stepOrder?: number }[];
+    expiresInDays?: number;
+  }): Promise<{ envelope: EnvelopeView }>;
+  get(id: string): Promise<EnvelopeView>;
+  list(params: { status?: EnvelopeStatus; limit?: number }): Promise<{ items: EnvelopeView[] }>;
+  void(id: string, opts: { reason?: string }): Promise<void>;
+}
 
 /** Result of asking the operator: go ahead, or the text to return instead. */
 export type Approval = { approved: true; approver: string } | { approved: false; text: string };
 
+/** What the operator is asked to approve. */
+export interface ApprovalRequest {
+  /** Shown on the phone. At most `MAX_APPROVAL_MESSAGE` characters. */
+  message: string;
+  /** The exact thing acted on: for a send, file name, SHA-256 and size. */
+  resource: string;
+  /** Everyone the action reaches. */
+  recipient?: string;
+}
+
 export interface DocSigningToolsOptions {
-  docSigning: DocSigning;
+  docSigning: DocSigningApi;
   /**
    * Ask the operator to approve an outward-facing action on their phone.
    * Leave out to send and void without asking.
    */
-  approve?: (bindingMessage: string, resource: string) => Promise<Approval>;
+  approve?: (request: ApprovalRequest) => Promise<Approval>;
   /** When set, only PDFs inside this directory may be sent. */
   allowedDir?: string;
 }
@@ -43,14 +90,16 @@ const text = (value: string, isError = false) => ({
 });
 
 function failure(err: unknown) {
-  if (err instanceof DocSigningError) {
-    const reason = err.reason ? `/${err.reason}` : '';
-    return text(`Document signing failed (${err.code}${reason}): ${err.message}`, true);
+  // The SDK's DocSigningError, recognised by shape rather than by class.
+  const e = err as { name?: unknown; code?: unknown; reason?: unknown; message?: unknown };
+  if (e && e.name !== undefined && String(e.name).startsWith('DocSigning') && typeof e.code === 'string') {
+    const reason = typeof e.reason === 'string' ? `/${e.reason}` : '';
+    return text(`Document signing failed (${e.code}${reason}): ${String(e.message)}`, true);
   }
   return text(`Document signing failed: ${err instanceof Error ? err.message : String(err)}`, true);
 }
 
-function summary(envelope: Envelope) {
+function summary(envelope: EnvelopeView) {
   return {
     id: envelope.id,
     title: envelope.title,
@@ -70,39 +119,115 @@ function summary(envelope: Envelope) {
   };
 }
 
-/** Read a PDF the agent named, refusing anything that is not one. */
-export async function readPdf(
-  filePath: string,
-  allowedDir?: string,
-): Promise<{ bytes: Uint8Array; filename: string }> {
+export interface PdfFile {
+  bytes: Uint8Array;
+  filename: string;
+  /** SHA-256 of `bytes`, lower-case hex. */
+  sha256: string;
+}
+
+/**
+ * Read a PDF the agent named, refusing anything that is not one.
+ *
+ * The file is opened once and every check is made on that open file: its
+ * type and size come from the handle, the bytes are read from the handle, and
+ * the path that passed the directory check is confirmed to be the very file
+ * that was opened. Swapping the path afterwards changes nothing.
+ */
+export async function readPdf(filePath: string, allowedDir?: string): Promise<PdfFile> {
   if (!isAbsolute(filePath)) throw new Error('file_path must be an absolute path');
   if (!filePath.toLowerCase().endsWith('.pdf')) throw new Error('file_path must end in .pdf');
-  // Resolved first, so a symlink cannot lead out of the allowed directory.
-  const real = await realpath(filePath);
-  if (allowedDir) {
-    const root = await realpath(allowedDir);
-    if (real !== root && !real.startsWith(root.endsWith(sep) ? root : root + sep)) {
-      throw new Error('file_path is outside the directory this server may send from');
+
+  const handle = await open(filePath, 'r');
+  try {
+    const opened = await handle.stat();
+    if (!opened.isFile()) throw new Error('file_path is not a file');
+    if (opened.size > MAX_PDF_BYTES) throw new Error('The PDF is larger than 15 MB');
+
+    // Resolved, so a symlink cannot lead out of the allowed directory.
+    const real = await realpath(filePath);
+    if (allowedDir) {
+      const root = await realpath(allowedDir);
+      if (!real.startsWith(root.endsWith(sep) ? root : root + sep)) {
+        throw new Error('file_path is outside the directory this server may send from');
+      }
     }
+    const resolved = await stat(real);
+    if (resolved.dev !== opened.dev || resolved.ino !== opened.ino) {
+      throw new Error('file_path changed while it was being checked');
+    }
+
+    // Read from the handle, counting: the cap holds even if the file grows.
+    const chunks: Buffer[] = [];
+    let total = 0;
+    for (;;) {
+      const chunk = Buffer.alloc(64 * 1024);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_PDF_BYTES) throw new Error('The PDF is larger than 15 MB');
+      chunks.push(chunk.subarray(0, bytesRead));
+    }
+    const bytes = Buffer.concat(chunks, total);
+    if (!bytes.subarray(0, 1024).toString('latin1').includes('%PDF-')) {
+      throw new Error('file_path is not a PDF');
+    }
+    return {
+      bytes,
+      filename: basename(real),
+      sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+  } finally {
+    await handle.close();
   }
-  const info = await stat(real);
-  if (!info.isFile()) throw new Error('file_path is not a file');
-  if (info.size > MAX_PDF_BYTES) throw new Error('The PDF is larger than 15 MB');
-  const bytes = await readFile(real);
-  if (!bytes.subarray(0, 1024).toString('latin1').includes('%PDF-')) {
-    throw new Error('file_path is not a PDF');
-  }
-  return { bytes, filename: basename(real) };
+}
+
+/** The approval API's limit on the message shown to the operator. */
+export const MAX_APPROVAL_MESSAGE = 500;
+const MAX_TITLE_SHOWN = 60;
+const MAX_FILENAME_SHOWN = 40;
+
+/** One line, no control characters, at most `max` characters, cut with an ellipsis. */
+function shown(value: string, max: number): string {
+  const line = value.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+  return line.length > max ? `${line.slice(0, max - 1)}…` : line;
+}
+
+/**
+ * What the operator approves for a send. Every recipient is in the message,
+ * always: the title and file name are shortened to make room, the recipients
+ * never are. If they still do not fit, there is no request, and the send is
+ * refused. The file is named by its SHA-256 and size as well, so two files
+ * called `nda.pdf` do not produce the same prompt.
+ */
+export function sendApprovalRequest(
+  title: string,
+  file: Pick<PdfFile, 'bytes' | 'filename' | 'sha256'>,
+  recipients: string[],
+): ApprovalRequest | null {
+  const list = recipients.join(', ');
+  const message =
+    `Send "${shown(title, MAX_TITLE_SHOWN)}" for signature to ${recipients.length} ` +
+    `${recipients.length === 1 ? 'person' : 'people'}: ${list}. ` +
+    `File ${shown(file.filename, MAX_FILENAME_SHOWN)}, ${file.bytes.length} bytes, ` +
+    `sha256 ${file.sha256.slice(0, 16)}…`;
+  if (message.length > MAX_APPROVAL_MESSAGE) return null;
+  return {
+    message,
+    resource: `${shown(file.filename, 200)} sha256:${file.sha256} bytes:${file.bytes.length}`,
+    recipient: list,
+  };
 }
 
 const envelopeId = z.string().uuid().describe('Id of the signature request (a UUID).');
 
 const signer = z
   .object({
-    email: z.string().email().optional().describe("The signer's email address."),
+    email: z.string().email().max(254).optional().describe("The signer's email address."),
     did: z
       .string()
-      .regex(/^did:[a-z0-9]+:.+/)
+      .regex(/^did:[a-z0-9]+:[A-Za-z0-9._:%-]+$/)
+      .max(200)
       .optional()
       .describe("The signer's BKey DID, when known. Use instead of email."),
     name: z.string().min(1).max(200).optional().describe('Display name shown on the document.'),
@@ -157,10 +282,20 @@ export function registerDocSigningTools(server: McpServer, opts: DocSigningTools
     },
     async ({ file_path, title, signers, expires_in_days, sequential }) => {
       try {
-        const { bytes, filename } = await readPdf(file_path, allowedDir);
-        const names = signers.map((s) => s.email ?? s.did).join(', ');
+        const file = await readPdf(file_path, allowedDir);
+        const { bytes, filename } = file;
         if (approve) {
-          const approval = await approve(`Send "${title}" for signature to ${names}`.slice(0, 200), filename);
+          const recipients = signers.map((s) => (s.email ?? s.did)!);
+          const request = sendApprovalRequest(title, file, recipients);
+          if (!request) {
+            return text(
+              `Not sent: the approval prompt cannot show all ${recipients.length} recipients ` +
+                `(it holds ${MAX_APPROVAL_MESSAGE} characters), and the operator must see every one. ` +
+                'Send to fewer people per request.',
+              true,
+            );
+          }
+          const approval = await approve(request);
           if (!approval.approved) return text(approval.text, true);
         }
         const { envelope } = await docSigning.sendForSignature({
@@ -169,7 +304,7 @@ export function registerDocSigningTools(server: McpServer, opts: DocSigningTools
           title,
           signingOrder: sequential ? 'sequential' : undefined,
           signers: signers.map((s, i) => ({
-            ...(s.did ? { signerDid: s.did } : { signerEmail: s.email }),
+            ...(s.did ? { signerDid: s.did } : { signerEmail: s.email! }),
             ...(s.name ? { signerName: s.name } : {}),
             ...(sequential ? { stepOrder: i + 1 } : {}),
           })),
@@ -259,7 +394,10 @@ export function registerDocSigningTools(server: McpServer, opts: DocSigningTools
     async ({ envelope_id, reason }) => {
       try {
         if (approve) {
-          const approval = await approve(`Void signature request ${envelope_id}`, envelope_id);
+          const approval = await approve({
+            message: `Void signature request ${envelope_id}. Reason: ${shown(reason, 200)}`,
+            resource: envelope_id,
+          });
           if (!approval.approved) return text(approval.text, true);
         }
         await docSigning.void(envelope_id, { reason });

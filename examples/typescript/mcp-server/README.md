@@ -41,7 +41,7 @@ The server also exposes four tools built on `bkey.docSigning` (see [`src/doc-sig
 
 The agent never signs a document and cannot sign for anyone: signing happens on each signer's phone.
 
-Sending and voiding reach other people, so both use the gate this example is about: the operator approves on their phone (`bkey.approve` → `verifyToken`) before anything is sent. The tools are also annotated for MCP clients (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+Sending and voiding reach other people, so both use the gate this example is about: the operator approves on their phone (`bkey.approve` → `verifyToken`) before anything is sent. The prompt always names every recipient: a long title is shortened to make room, and if the recipients still do not fit in the prompt's 500 characters the send is refused rather than shown in part. It also names the file by SHA-256 and size, in short in the message and in full in the approval's `actionDetails` (`resource`, `recipient`). The tools are also annotated for MCP clients (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
 | Variable | Default | Meaning |
 |---|---|---|
@@ -49,7 +49,7 @@ Sending and voiding reach other people, so both use the gate this example is abo
 | `BKEY_DOCSIGN_APPROVAL_SCOPE` | `approve:action` | Scope requested and verified for that approval. |
 | `BKEY_DOCSIGN_DIR` | unset | When set, only PDFs inside this directory can be sent. |
 
-`send_document_for_signature` only reads files that end in `.pdf`, start like a PDF, and are at most 15 MB. Run the tests with `npm test`.
+`send_document_for_signature` only reads files that end in `.pdf`, start like a PDF, and are at most 15 MB. The file is opened once; the size, directory and content checks, the hash the operator approves, and the upload all use that one read. Run the tests with `npm test`.
 
 ## The pattern works for any sensitive action
 
@@ -85,7 +85,7 @@ One scope per action. One JTI per approval. Replay-resistant by default.
 
 ## Setup
 
-This example installs `@bkey/sdk` and `@bkey/node` straight from npm — it's a standalone package you can copy out of the monorepo unchanged. The document-signing tools need `@bkey/sdk` 0.3.0 or later.
+This example installs `@bkey/sdk` and `@bkey/node` straight from npm — it's a standalone package you can copy out of the monorepo unchanged. The document-signing tools need `@bkey/sdk` 0.3.0 or later: with an older SDK the server starts, logs that they are off, and offers only `deploy_to_production`. Once 0.3.0 is on npm, `npm install @bkey/sdk@latest` turns them on.
 
 ```bash
 cd examples/typescript/mcp-server

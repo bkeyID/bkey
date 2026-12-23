@@ -20,7 +20,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { BKey } from '@bkey/sdk';
 import { verifyToken, BKeyAuthError } from '@bkey/node';
 import { z } from 'zod';
-import { registerDocSigningTools, type Approval } from './doc-signing.js';
+import {
+  registerDocSigningTools,
+  type Approval,
+  type ApprovalRequest,
+  type DocSigningApi,
+} from './doc-signing.js';
 
 // ── Config from env ──────────────────────────────────────────────────
 
@@ -192,12 +197,19 @@ server.registerTool(
 const DOCSIGN_APPROVAL = (process.env.BKEY_DOCSIGN_APPROVAL ?? 'on').toLowerCase() !== 'off';
 const DOCSIGN_APPROVAL_SCOPE = process.env.BKEY_DOCSIGN_APPROVAL_SCOPE ?? 'approve:action';
 
-async function approveOnPhone(bindingMessage: string, resource: string): Promise<Approval> {
+async function approveOnPhone(request: ApprovalRequest): Promise<Approval> {
   let approval;
   try {
-    approval = await bkey.approve(bindingMessage, {
+    approval = await bkey.approve(request.message, {
       scope: DOCSIGN_APPROVAL_SCOPE,
-      actionDetails: { type: 'doc_signing', description: bindingMessage, resource },
+      // The details carry what the message abbreviates: the file's full
+      // SHA-256 and size, and the complete recipient list.
+      actionDetails: {
+        type: 'doc_signing',
+        description: request.message,
+        resource: request.resource,
+        ...(request.recipient ? { recipient: request.recipient } : {}),
+      },
       expirySeconds: 300,
     });
   } catch (err) {
@@ -224,11 +236,21 @@ async function approveOnPhone(bindingMessage: string, resource: string): Promise
   }
 }
 
-registerDocSigningTools(server, {
-  docSigning: bkey.docSigning,
-  approve: DOCSIGN_APPROVAL ? approveOnPhone : undefined,
-  allowedDir: process.env.BKEY_DOCSIGN_DIR || undefined,
-});
+// `bkey.docSigning` arrives with @bkey/sdk 0.3.0. With an older SDK the
+// deploy gate above still works and these tools are simply not offered.
+const docSigning = (bkey as unknown as { docSigning?: DocSigningApi }).docSigning;
+if (docSigning) {
+  registerDocSigningTools(server, {
+    docSigning,
+    approve: DOCSIGN_APPROVAL ? approveOnPhone : undefined,
+    allowedDir: process.env.BKEY_DOCSIGN_DIR || undefined,
+  });
+} else {
+  console.error(
+    '[bkey-mcp] document-signing tools are off: they need @bkey/sdk 0.3.0 or later ' +
+      '(npm install @bkey/sdk@latest once it is released).',
+  );
+}
 
 // ── Connect stdio transport ──────────────────────────────────────────
 
