@@ -20,7 +20,9 @@ import {
   isUuid,
   matchFingerprint,
   parseSigner,
+  safePdfName,
   sha256Hex,
+  startsWithPdfHeader,
 } from '../lib/docsign.js';
 
 /**
@@ -79,11 +81,16 @@ function principal(opts: CommonOpts): RequireConfigOptions {
   return { agent: opts.agent, human: opts.human, profile: opts.profile };
 }
 
-function positiveInt(label: string): (raw: string) => number {
+/** A plain positive whole number ("14", not "1e3", "0x10" or "14.0"), at most `max`. */
+function positiveInt(label: string, max?: number): (raw: string) => number {
   return (raw) => {
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 1) {
-      throw new InvalidArgumentError(`${label} must be a positive whole number.`);
+    const n = /^[1-9][0-9]{0,8}$/.test(raw) ? Number(raw) : NaN;
+    if (Number.isNaN(n) || (max !== undefined && n > max)) {
+      throw new InvalidArgumentError(
+        max === undefined
+          ? `${label} must be a positive whole number.`
+          : `${label} must be a whole number from 1 to ${max}.`,
+      );
     }
     return n;
   };
@@ -91,9 +98,6 @@ function positiveInt(label: string): (raw: string) => number {
 
 function hint(err: DocSigningError): string {
   if (err.code === 'unauthenticated') return ' (run `bkey auth login`)';
-  if (err.reason === 'not_completed') {
-    return ' (unknown id, or not every signer has signed yet)';
-  }
   if (err.code === 'resource_exhausted' && err.retryAfterSeconds !== undefined) {
     return ` (retry in ${err.retryAfterSeconds}s)`;
   }
@@ -137,6 +141,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     async (...args: A): Promise<void> => {
       // commander passes (…positionals, opts, command).
       const opts = (args[args.length - 2] ?? {}) as CommonOpts;
+      exiting = false;
       try {
         await action(...args);
       } catch (error) {
@@ -168,7 +173,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         '--message <text>',
         'A note kept with the request (the envelope description; signers do not see it yet)',
       )
-      .option('--expires-in-days <n>', 'Days until the request expires (1-365; server default 30)', positiveInt('--expires-in-days'))
+      .option('--expires-in-days <n>', 'Days until the request expires (1-365; server default 30)', positiveInt('--expires-in-days', 365))
       .option('--sequential', 'Signers sign one after another, in the order given')
       .option('--idempotency-key <key>', 'Make a retry of this exact command safe')
       .option('--wait', 'Wait until every signer has signed')
@@ -211,7 +216,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       );
 
       if (!opts.wait) {
-        if (opts.json) return printJson({ envelope, document });
+        if (opts.json) return printJson({ envelope_id: envelope.id, sent: true, envelope, document });
         out(`Sent for signature: ${envelope.id}`);
         for (const line of formatEnvelope(envelope).slice(1)) out(line);
         out('');
@@ -224,32 +229,46 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         out(`Sent for signature: ${envelope.id}`);
         out('Waiting for every signer to sign on their phone...');
       }
+      let done;
       try {
-        const done = await api.waitForCompletion(envelope.id, {
+        done = await api.waitForCompletion(envelope.id, {
           timeoutMs: (opts.timeout ?? 300) * 1000,
         });
-        if (opts.json) return printJson({ envelope: done, document });
-        out(`Completed: ${done.completedAt ?? ''}`.trimEnd());
-        out(`Check it with: bkey docsign verify ${done.id}`);
       } catch (error) {
-        if (error instanceof DocSigningTimeoutError && !opts.json) {
-          printErr(`Still waiting on signers. The request stays open: bkey docsign status ${envelope.id}`);
-          return exit(1);
-        }
-        if (error instanceof DocSigningIncompleteError && !opts.json) {
-          printErr(`The request ended as ${error.envelope.status} before everyone signed.`);
-          return exit(1);
-        }
-        if (opts.json && error instanceof DocSigningError) {
-          // Keep the id reachable: the envelope exists whatever the wait did.
+        const e = error instanceof Error ? error : new Error(String(error));
+        const apiErr = e instanceof DocSigningError ? e : null;
+        if (opts.json) {
+          // One object, whatever went wrong, and always with the id: the
+          // request exists and stays open however the wait ended.
           printJson({
             envelope_id: envelope.id,
-            error: { code: error.code, reason: error.reason, message: error.message },
+            sent: true,
+            completed: false,
+            ...(e instanceof DocSigningIncompleteError || e instanceof DocSigningTimeoutError
+              ? e.envelope
+                ? { envelope: e.envelope }
+                : {}
+              : {}),
+            error: {
+              code: apiErr?.code ?? 'error',
+              ...(apiErr?.reason ? { reason: apiErr.reason } : {}),
+              ...(apiErr?.status ? { status: apiErr.status } : {}),
+              message: e.message,
+            },
           });
-          return exit(1);
+        } else if (e instanceof DocSigningTimeoutError) {
+          printErr(`Still waiting on signers. The request stays open: bkey docsign status ${envelope.id}`);
+        } else if (e instanceof DocSigningIncompleteError) {
+          printErr(`The request ended as ${e.envelope.status} before everyone signed.`);
+        } else {
+          printErr(`Failed while waiting: ${e.message}${apiErr ? hint(apiErr) : ''}`);
+          printErr(`The request was sent and stays open: bkey docsign status ${envelope.id}`);
         }
-        throw error;
+        return exit(1);
       }
+      if (opts.json) return printJson({ envelope_id: done.id, sent: true, completed: true, envelope: done, document });
+      out(`Completed: ${done.completedAt ?? ''}`.trimEnd());
+      out(`Check it with: bkey docsign verify ${done.id}`);
     }),
   );
 
@@ -273,7 +292,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       .alias('ls')
       .description('List your signature requests, newest first')
       .option('--status <status>', `Only this status: ${ENVELOPE_STATUSES.join(', ')}`)
-      .option('--limit <n>', 'How many to show (1-100; default 50)', positiveInt('--limit')),
+      .option('--limit <n>', 'How many to show (1-100; default 50)', positiveInt('--limit', 100)),
   ).action(
     run(async (opts: CommonOpts & { status?: string; limit?: number }) => {
       if (opts.status && !ENVELOPE_STATUSES.includes(opts.status as EnvelopeStatus)) {
@@ -331,16 +350,25 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
   ).action(
     run(async (id: string, opts: CommonOpts & { output?: string; force?: boolean }) => {
       const link = await deps.api(principal(opts)).downloadUrl(id);
-      // Never a path from the server: only the last segment of its file name.
-      const target = resolve(opts.output ?? (basename(link.filename) || `${id}.pdf`));
-      if (existsSync(target) && !opts.force) {
-        throw new Error(`${target} already exists (use --force to overwrite)`);
-      }
+      // Without -o the name comes from the server, so it is reduced to a
+      // plain `<name>.pdf` in the current directory: no path, no dotfile.
+      const target = resolve(opts.output ?? safePdfName(link.filename, id));
+      const exists = () => new Error(`${target} already exists (use --force to overwrite)`);
+      if (existsSync(target) && !opts.force) throw exists();
       // The link is pre-signed: fetched without the bearer.
       const res = await deps.fetch(link.url, { signal: AbortSignal.timeout(120_000) });
       if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
-      writeFileSync(target, bytes);
+      if (!startsWithPdfHeader(bytes)) {
+        throw new Error('Download failed: what the link returned is not a PDF; nothing was written');
+      }
+      try {
+        // 'wx' fails if the file appeared since the check above.
+        writeFileSync(target, bytes, { flag: opts.force ? 'w' : 'wx' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw exists();
+        throw error;
+      }
       const result = {
         id,
         path: target,
@@ -380,7 +408,21 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           local = { path, sha256: sha256Hex(readFileSync(path)) };
         }
 
-        const verification = await deps.publicApi().verify(id);
+        let verification;
+        try {
+          verification = await deps.publicApi().verify(id);
+        } catch (error) {
+          // This route answers 404 for an unknown id and for a request that
+          // is not completed alike. Say both; the status is all that is read.
+          if (error instanceof DocSigningError && error.status === 404) {
+            throw new DocSigningError(
+              'not_found',
+              `No completed signed document for ${id}: the id is unknown, or signing is not finished`,
+              { status: 404, reason: error.reason, cause: error },
+            );
+          }
+          throw error;
+        }
         const match = local ? matchFingerprint(local.sha256, verification) : undefined;
         // A file that is neither the signed copy nor the original fails the check.
         const ok = verification.verified && match !== 'none';

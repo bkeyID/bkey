@@ -42,14 +42,55 @@ export function sha256Hex(bytes: Uint8Array): string {
 export type FingerprintMatch = 'signed_copy' | 'original' | 'none';
 
 /** Which of the server's two fingerprints, if either, a local file's hash equals. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** A SHA-256 in lower-case hex, or null for anything else (absent, empty, malformed). */
+function fingerprint(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const hex = value.toLowerCase();
+  return SHA256_HEX.test(hex) ? hex : null;
+}
+
 export function matchFingerprint(
   localSha256: string,
-  verification: Pick<VerificationResult, 'sha256Hash' | 'documentHash'>,
+  verification: { sha256Hash?: unknown; documentHash?: unknown },
 ): FingerprintMatch {
-  const local = localSha256.toLowerCase();
-  if (verification.sha256Hash?.toLowerCase() === local) return 'signed_copy';
-  if (verification.documentHash?.toLowerCase() === local) return 'original';
+  // Only a well-formed hash can match: a missing or malformed fingerprint on
+  // either side is never equal to anything.
+  const local = fingerprint(localSha256);
+  if (local === null) return 'none';
+  if (fingerprint(verification.sha256Hash) === local) return 'signed_copy';
+  if (fingerprint(verification.documentHash) === local) return 'original';
   return 'none';
+}
+
+const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f<>:"|?*]/g;
+
+/**
+ * A file name that is safe to create in the current directory, from one the
+ * server chose. Only the last path segment survives (either kind of
+ * separator), without control characters or leading dots, at most 100
+ * characters, always ending in `.pdf`. Falls back to `<id>.pdf`, or
+ * `document.pdf` when the id is not a UUID either.
+ */
+export function safePdfName(serverName: unknown, id: string): string {
+  const fallback = isUuid(id) ? `${id.toLowerCase()}.pdf` : 'document.pdf';
+  if (typeof serverName !== 'string') return fallback;
+  const leaf = serverName.split(/[\\/]/).pop() ?? '';
+  const stem = leaf
+    .replace(UNSAFE_NAME_CHARS, '')
+    .replace(/\.pdf$/i, '')
+    .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
+    .slice(0, 96);
+  return stem ? `${stem}.pdf` : fallback;
+}
+
+const PDF_MAGIC = Buffer.from('%PDF-');
+
+/** True when the bytes start with the PDF header. Stricter than `isPdf`. */
+export function startsWithPdfHeader(bytes: Uint8Array): boolean {
+  return Buffer.from(bytes.subarray(0, PDF_MAGIC.length)).equals(PDF_MAGIC);
 }
 
 function signerLabel(s: {

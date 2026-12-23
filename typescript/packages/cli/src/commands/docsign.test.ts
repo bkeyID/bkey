@@ -4,10 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DocSigningError, DocSigningIncompleteError, DocSigningTimeoutError } from '@bkey/sdk';
+import { BKey, DocSigningError, DocSigningIncompleteError, DocSigningTimeoutError } from '@bkey/sdk';
 import type { Envelope } from '@bkey/sdk';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
-import { matchFingerprint, parseSigner, sha256Hex } from '../lib/docsign.js';
+import { matchFingerprint, parseSigner, safePdfName, sha256Hex } from '../lib/docsign.js';
 
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
 const PDF = Buffer.from('%PDF-1.7\n%test\n');
@@ -153,11 +153,48 @@ describe('parseSigner', () => {
 
 describe('matchFingerprint', () => {
   it('tells the signed copy from the original from neither, ignoring case', () => {
-    const v = { sha256Hash: 'AA', documentHash: 'bb' };
-    expect(matchFingerprint('aa', v)).toBe('signed_copy');
-    expect(matchFingerprint('BB', v)).toBe('original');
-    expect(matchFingerprint('cc', v)).toBe('none');
-    expect(matchFingerprint('cc', { sha256Hash: 'aa', documentHash: null })).toBe('none');
+    const [a, b, c] = ['a', 'b', 'c'].map((ch) => ch.repeat(64));
+    const v = { sha256Hash: a.toUpperCase(), documentHash: b };
+    expect(matchFingerprint(a, v)).toBe('signed_copy');
+    expect(matchFingerprint(b.toUpperCase(), v)).toBe('original');
+    expect(matchFingerprint(c, v)).toBe('none');
+  });
+
+  it('a missing, empty or malformed fingerprint never matches', () => {
+    const a = 'a'.repeat(64);
+    for (const absent of [null, undefined, '', 'aa', 42]) {
+      expect(matchFingerprint(a, { sha256Hash: absent, documentHash: absent })).toBe('none');
+      expect(matchFingerprint(absent as string, { sha256Hash: absent, documentHash: a })).toBe('none');
+    }
+    expect(matchFingerprint('', { sha256Hash: '', documentHash: '' })).toBe('none');
+    expect(matchFingerprint(a, { sha256Hash: null, documentHash: a })).toBe('original');
+  });
+});
+
+describe('safePdfName', () => {
+  const ID2 = '3F0C8F5E-1D0A-4A52-9A53-0D6F7A1B2C3D';
+  it.each([
+    ['nda.pdf', 'nda.pdf'],
+    ['Mutual NDA.PDF', 'Mutual NDA.pdf'],
+    ['../../etc/passwd', 'passwd.pdf'],
+    ['..\\..\\windows\\system.ini', 'system.ini.pdf'],
+    ['.ssh/authorized_keys', 'authorized_keys.pdf'],
+    ['.bashrc', 'bashrc.pdf'],
+    ['...', `${ID}.pdf`],
+    ['dir/', `${ID}.pdf`],
+    ['', `${ID}.pdf`],
+    ['a\u0000b\nc.pdf', 'abc.pdf'],
+    ['report.pdf.exe', 'report.pdf.exe.pdf'],
+  ])('%j → %s', (server, expected) => {
+    expect(safePdfName(server, ID)).toBe(expected);
+  });
+
+  it('bounds the length, lower-cases a UUID fallback, and never trusts a non-UUID id', () => {
+    const long = safePdfName('x'.repeat(500) + '.pdf', ID);
+    expect(long).toHaveLength(100);
+    expect(long.endsWith('.pdf')).toBe(true);
+    expect(safePdfName(null, ID2)).toBe(`${ID}.pdf`);
+    expect(safePdfName(undefined, '../../evil')).toBe('document.pdf');
   });
 });
 
@@ -212,7 +249,12 @@ describe('bkey docsign send', () => {
       envelope: envelope('active'),
     });
     expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--json')).toBe(0);
-    expect(h.json()).toMatchObject({ envelope: { id: ID, status: 'active' }, document: { id: 'doc-1' } });
+    expect(h.json()).toMatchObject({
+      envelope_id: ID,
+      sent: true,
+      envelope: { id: ID, status: 'active' },
+      document: { id: 'doc-1' },
+    });
   });
 
   it('passes the principal flags to the client', async () => {
@@ -239,11 +281,86 @@ describe('bkey docsign send', () => {
     expect(h.api.sendForSignature).not.toHaveBeenCalled();
   });
 
-  it('rejects a bad --expires-in-days', async () => {
+  it.each(['0', '-1', '1e2', '0x10', '14.0', '1.5', ' 7', '366', '99999', 'abc', ''])(
+    'rejects --expires-in-days %j',
+    async (value) => {
+      const h = harness();
+      expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--expires-in-days', value)).toBe(1);
+      expect(h.err.join('')).toContain('whole number from 1 to 365');
+      expect(h.api.sendForSignature).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([['1', 1], ['365', 365]])('accepts --expires-in-days %s', async (value, n) => {
     const h = harness();
-    expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--expires-in-days', '0')).toBe(1);
-    expect(h.err.join('')).toContain('positive whole number');
-    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--expires-in-days', value)).toBe(0);
+    expect(h.api.sendForSignature.mock.calls[0][0].expiresInDays).toBe(n);
+  });
+
+  describe('--wait --json prints exactly one JSON object with the id', () => {
+    const cases: [string, () => unknown, number, Record<string, unknown>][] = [
+      [
+        'success',
+        () => envelope('completed'),
+        0,
+        { completed: true, envelope: { status: 'completed' } },
+      ],
+      [
+        'timeout',
+        () => new DocSigningTimeoutError('not in time', envelope('active')),
+        1,
+        { completed: false, envelope: { status: 'active' }, error: { code: 'timeout' } },
+      ],
+      [
+        'incomplete',
+        () => new DocSigningIncompleteError(envelope('expired')),
+        1,
+        { completed: false, error: { code: 'failed_precondition', reason: 'envelope_expired' } },
+      ],
+      [
+        'network',
+        () => new DocSigningError('network', 'Could not reach the BKey API'),
+        1,
+        { completed: false, error: { code: 'network' } },
+      ],
+      [
+        'unexpected error',
+        () => new TypeError("Cannot read properties of undefined (reading 'status')"),
+        1,
+        { completed: false, error: { code: 'error' } },
+      ],
+    ];
+
+    it.each(cases)('%s', async (_name, outcome, code, expected) => {
+      const h = harness();
+      h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+      const result = outcome();
+      if (result instanceof Error) h.api.waitForCompletion.mockRejectedValue(result);
+      else h.api.waitForCompletion.mockResolvedValue(result);
+
+      expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--wait', '--json')).toBe(code);
+      // One printJson call, and the whole of stdout parses as one object.
+      expect(h.out).toHaveLength(1);
+      expect(h.json()).toMatchObject({ envelope_id: ID, sent: true, ...expected });
+      expect(h.err).toEqual([]);
+    });
+  });
+
+  it('--wait without --json: a network failure exits 1 and says the request stays open', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    h.api.waitForCompletion.mockRejectedValue(new DocSigningError('network', 'Could not reach the BKey API'));
+    expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--wait')).toBe(1);
+    expect(h.err.join('\n')).toContain(`bkey docsign status ${ID}`);
+  });
+
+  it('--json: a failure before anything was created is one object too', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockRejectedValue(new DocSigningError('network', 'down'));
+    expect(await h.run('send', pdfPath, '--signer', 'a@example.com', '--wait', '--json')).toBe(1);
+    expect(h.out).toHaveLength(1);
+    expect(h.json()).toEqual({ error: { code: 'network', message: 'down' } });
   });
 
   it('--wait returns 0 once completed', async () => {
@@ -332,6 +449,9 @@ describe('bkey docsign status / list / void / audit', () => {
       items: [envelope('active'), envelope('completed', { id: 'e2' })],
       nextCursor: null,
     });
+    expect(await h.run('list', '--limit', '101')).toBe(1);
+    expect(h.api.list).not.toHaveBeenCalled();
+    h.err.length = 0;
     expect(await h.run('list', '--status', 'active', '--limit', '2')).toBe(0);
     expect(h.api.list).toHaveBeenCalledWith({ status: 'active', limit: 2 });
     expect(h.out).toHaveLength(2);
@@ -413,14 +533,66 @@ describe('bkey docsign download', () => {
   it('refuses to overwrite without --force', async () => {
     const h = harness();
     h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: 'nda.pdf', pageCount: 1 });
-    h.fetchMock.mockResolvedValue(new Response(Buffer.from('new')));
+    h.fetchMock.mockResolvedValue(new Response(Buffer.from('%PDF-new')));
     expect(await h.run('download', ID, '-o', pdfPath)).toBe(1);
     expect(h.err[0]).toContain('already exists');
     expect(h.fetchMock).not.toHaveBeenCalled();
     expect(readFileSync(pdfPath).equals(PDF)).toBe(true);
 
     expect(await h.run('download', ID, '-o', pdfPath, '--force')).toBe(0);
-    expect(readFileSync(pdfPath).toString()).toBe('new');
+    expect(readFileSync(pdfPath).toString()).toBe('%PDF-new');
+  });
+
+  it('without -o, writes a sanitised leaf name in the current directory, whatever the server says', async () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const [serverName, expected] of [
+        ['../../escape.pdf', 'escape.pdf'],
+        ['.bashrc', 'bashrc.pdf'],
+        ['..\\evil\\x', 'x.pdf'],
+        ['', `${ID}.pdf`],
+      ]) {
+        const h = harness();
+        h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: serverName, pageCount: 1 });
+        h.fetchMock.mockResolvedValue(new Response(PDF));
+        expect(await h.run('download', ID, '--json')).toBe(0);
+        // realpath: macOS tmp dirs are symlinked.
+        expect(h.json().path.endsWith(`${dir.split('/').pop()}/${expected}`)).toBe(true);
+        expect(existsSync(join(dir, expected))).toBe(true);
+      }
+      expect(existsSync(join(dir, '.bashrc'))).toBe(false);
+      expect(existsSync(join(dir, '..', '..', 'escape.pdf'))).toBe(false);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it('without -o, an existing file of the server-chosen name is not overwritten', async () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      const h = harness();
+      h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: 'x/nda.pdf', pageCount: 1 });
+      h.fetchMock.mockResolvedValue(new Response(Buffer.from('%PDF-new')));
+      expect(await h.run('download', ID)).toBe(1);
+      expect(h.err[0]).toContain('already exists');
+      expect(readFileSync(pdfPath).equals(PDF)).toBe(true);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it('refuses to write bytes that do not start with %PDF-', async () => {
+    for (const body of ['#!/bin/sh\nrm -rf ~', '<html>%PDF-</html>', '']) {
+      const h = harness();
+      h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: 'nda.pdf', pageCount: 1 });
+      h.fetchMock.mockResolvedValue(new Response(body));
+      const target = join(dir, 'out.pdf');
+      expect(await h.run('download', ID, '-o', target)).toBe(1);
+      expect(h.err[0]).toContain('not a PDF');
+      expect(existsSync(target)).toBe(false);
+    }
   });
 
   it('exits 1 and writes nothing when the link fails', async () => {
@@ -485,15 +657,51 @@ describe('bkey docsign verify', () => {
     expect(h.api.verify).not.toHaveBeenCalled();
   });
 
-  it('a request that is not completed exits 1 with a hint', async () => {
+  describe('a 404 from the verify route, through the real SDK client', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    // The hint must not depend on the wording of the server's message.
+    it.each([
+      ['the message the backend sends today', { success: false, error: { code: 'not_found', message: 'doc-signing: completed document not found' } }],
+      ['a generic not_found', { success: false, error: { code: 'not_found', message: 'not found' } }],
+      ['a body that is not the API envelope', { statusCode: 404, error: 'Not Found' }],
+    ])('%s', async (_name, body) => {
+      const fetchStub = vi.fn().mockImplementation(
+        async () => new Response(JSON.stringify(body), { status: 404 }),
+      );
+      vi.stubGlobal('fetch', fetchStub);
+      for (const args of [[], ['--json']]) {
+        const h = harness();
+        h.publicApi.mockImplementation(
+          () => new BKey({ apiUrl: 'https://api.example' }).docSigning as never,
+        );
+        expect(await h.run('verify', ID, ...args)).toBe(1);
+        const said = args.length ? h.json().error.message : h.err[0];
+        expect(said).toContain('the id is unknown, or signing is not finished');
+        if (args.length) expect(h.json().error).toMatchObject({ code: 'not_found', status: 404 });
+      }
+      expect(fetchStub.mock.calls[0][0]).toBe(`https://api.example/v1/doc-signing/verify/${ID}`);
+    });
+
+    it('another failure of the route is reported as itself, without that hint', async () => {
+      vi.stubGlobal('fetch', vi.fn().mockImplementation(async () => new Response('{}', { status: 503 })));
+      const h = harness();
+      h.publicApi.mockImplementation(
+        () => new BKey({ apiUrl: 'https://api.example' }).docSigning as never,
+      );
+      expect(await h.run('verify', ID)).toBe(1);
+      expect(h.err[0]).not.toContain('signing is not finished');
+    });
+  });
+
+  it('an id that is neither a UUID nor a file, and a missing --file, exit 1 cleanly', async () => {
     const h = harness();
-    h.api.verify.mockRejectedValue(
-      new DocSigningError('not_found', 'doc-signing: completed document not found', {
-        status: 404,
-        reason: 'not_completed',
-      }),
-    );
-    expect(await h.run('verify', ID)).toBe(1);
-    expect(h.err[0]).toContain('not every signer has signed yet');
+    expect(await h.run('verify', 'not-an-id')).toBe(1);
+    expect(await h.run('verify', ID, '--file', join(dir, 'nope.pdf'))).toBe(1);
+    expect(await h.run('verify', ID, '--file', dir)).toBe(1);
+    expect(h.err).toHaveLength(3);
+    expect(h.err[0]).toContain('is not a request id');
+    expect(h.err[1]).toContain('No such file');
+    expect(h.api.verify).not.toHaveBeenCalled();
   });
 });
