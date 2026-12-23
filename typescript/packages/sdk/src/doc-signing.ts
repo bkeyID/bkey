@@ -65,6 +65,8 @@ export type DocSigningErrorReason =
   | 'document_in_use'
   | 'idempotency_in_progress'
   | 'invalid_idempotency_key'
+  | 'invalid_response'
+  | 'placements_required'
   | (string & {});
 
 const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] = [
@@ -207,9 +209,40 @@ export function docSigningErrorFromResponse(
   });
 }
 
+/**
+ * The error for a failed attempt to get an access token. Only a refusal is
+ * `unauthenticated`: a token endpoint that could not be reached, timed out or
+ * is failing says nothing about the credentials, and must stay retryable, or
+ * one dropped connection while a token is renewed would end a long wait.
+ */
+export function tokenError(cause: unknown): DocSigningError {
+  const message = cause instanceof Error ? cause.message : 'Could not obtain an access token';
+  const status =
+    cause && typeof (cause as { status?: unknown }).status === 'number'
+      ? (cause as { status: number }).status
+      : undefined;
+  if (status !== undefined) {
+    const code: DocSigningErrorCode =
+      status === 429 ? 'resource_exhausted' : status >= 500 ? 'unavailable' : 'unauthenticated';
+    return new DocSigningError(code, message, { status, cause });
+  }
+  const name = cause instanceof Error ? cause.name : '';
+  if (name === 'TimeoutError' || name === 'AbortError') {
+    return new DocSigningError('timeout', `No answer from the token endpoint in time`, { cause });
+  }
+  // The client's own "No access token" / "No refresh token": nothing to retry.
+  if (cause instanceof Error && name === 'Error') {
+    return new DocSigningError('unauthenticated', message, { cause });
+  }
+  // fetch's TypeError, or a body that was not JSON (a gateway's error page).
+  return new DocSigningError('network', `Could not obtain an access token: ${message}`, { cause });
+}
+
 // ─── Helpers ─────────────────────────────────────────────────────────
 
 const DEFAULT_TIMEOUT_MS = 30_000;
+/** `waitForCompletion` never polls more often than this. */
+export const MIN_POLL_INTERVAL_MS = 500;
 const UPLOAD_TIMEOUT_MS = 120_000;
 /** The upload route's request-body limit (JSON with the PDF as base64). */
 const MAX_UPLOAD_BODY_BYTES = 20 * 1024 * 1024;
@@ -217,21 +250,38 @@ const IDEMPOTENCY_KEY = /^[\x20-\x7e]{1,128}$/;
 /** Room left for the `:upload` / `:create` / `:send` suffixes of `sendForSignature`. */
 const MAX_COMPOSITE_KEY_LENGTH = 120;
 
+/** How many default boxes fit on a page without touching: 2 columns of 10. */
+export const MAX_DEFAULT_PLACEMENTS = 20;
+
 /**
  * The default box for the `index`-th signer: the last page, two columns,
  * stacked upwards from the bottom. Good enough to send a document without
  * laying it out; pass `placements` to put the marks where they belong.
+ *
+ * No two boxes overlap. Past `MAX_DEFAULT_PLACEMENTS` there is no room left
+ * and this throws: such a signer needs explicit `placements`.
  */
 export function defaultPlacement(index: number, pageCount: number): Placement {
+  if (!Number.isInteger(index) || index < 0 || index >= MAX_DEFAULT_PLACEMENTS) {
+    throw new DocSigningError(
+      'invalid_argument',
+      `Default signature boxes fit ${MAX_DEFAULT_PLACEMENTS} signers; give signer ${index + 1} explicit placements`,
+      { reason: 'placements_required' },
+    );
+  }
   const row = Math.floor(index / 2);
   return {
     pageNumber: Math.max(1, pageCount),
     x: index % 2 === 0 ? 0.08 : 0.56,
-    y: Math.max(0.02, 0.84 - row * 0.09),
+    y: Number((0.84 - row * 0.09).toFixed(2)),
     width: 0.36,
     height: 0.07,
     type: 'signature',
   };
+}
+
+function hasPlacements(signer: SignerShorthand): boolean {
+  return typeof signer !== 'string' && (signer.placements?.length ?? 0) > 0;
 }
 
 function normalizeSigners(signers: SignerShorthand[], pageCount: number): SignerInput[] {
@@ -399,6 +449,7 @@ export class DocSigningClient {
     await this.request('POST', `/envelopes/${encodeURIComponent(id)}/void`, {
       body: opts.reason ? { reason: opts.reason } : {},
       auth: true,
+      expectBody: false,
       idempotencyKey: opts.idempotencyKey,
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
@@ -455,11 +506,20 @@ export class DocSigningClient {
         reason: 'no_signers',
       });
     }
+    // Before the upload: a signer who cannot be placed must not cost a document.
+    input.signers.forEach((signer, index) => {
+      if (!hasPlacements(signer)) defaultPlacement(index, 1);
+    });
     const key = opts.idempotencyKey;
-    if (key !== undefined && key.length > MAX_COMPOSITE_KEY_LENGTH) {
+    // The base key is checked itself: '' would otherwise become ':upload',
+    // a valid key shared by every send that also passed ''.
+    if (
+      key !== undefined &&
+      (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)
+    ) {
       throw new DocSigningError(
         'invalid_argument',
-        `idempotencyKey for sendForSignature is limited to ${MAX_COMPOSITE_KEY_LENGTH} characters`,
+        `idempotencyKey for sendForSignature must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
         { reason: 'invalid_idempotency_key' },
       );
     }
@@ -496,9 +556,21 @@ export class DocSigningClient {
    * people, so a timeout says nothing about the envelope; poll again later.
    */
   async waitForCompletion(id: string, opts: WaitForCompletionOptions = {}): Promise<Envelope> {
+    for (const [name, value] of [
+      ['pollIntervalMs', opts.pollIntervalMs],
+      ['maxPollIntervalMs', opts.maxPollIntervalMs],
+    ] as const) {
+      if (value !== undefined && !(Number.isFinite(value) && value > 0)) {
+        throw new DocSigningError('invalid_argument', `${name} must be a positive number`);
+      }
+    }
     const deadline = Date.now() + (opts.timeoutMs ?? 300_000);
-    const maxInterval = opts.maxPollIntervalMs ?? 15_000;
-    let interval = Math.min(opts.pollIntervalMs ?? 2000, maxInterval);
+    // Never faster than MIN_POLL_INTERVAL_MS, whatever is asked for.
+    const maxInterval = Math.max(opts.maxPollIntervalMs ?? 15_000, MIN_POLL_INTERVAL_MS);
+    let interval = Math.min(
+      Math.max(opts.pollIntervalMs ?? 2000, MIN_POLL_INTERVAL_MS),
+      maxInterval,
+    );
     let last: Envelope | undefined;
 
     for (;;) {
@@ -546,6 +618,8 @@ export class DocSigningClient {
       idempotencyKey?: string;
       signal?: AbortSignal;
       timeoutMs?: number;
+      /** False for the one route that answers 2xx with no body. */
+      expectBody?: boolean;
     },
   ): Promise<unknown> {
     const headers: Record<string, string> = { Accept: 'application/json' };
@@ -566,11 +640,7 @@ export class DocSigningClient {
       try {
         token = await this.transport.getToken();
       } catch (cause) {
-        throw new DocSigningError(
-          'unauthenticated',
-          cause instanceof Error ? cause.message : 'Could not obtain an access token',
-          { cause },
-        );
+        throw tokenError(cause);
       }
       headers.Authorization = `Bearer ${token}`;
     }
@@ -609,15 +679,26 @@ export class DocSigningClient {
     }
 
     let json: unknown;
+    let parsed = false;
     if (text.length > 0) {
       try {
         json = JSON.parse(text);
+        parsed = true;
       } catch {
         json = undefined;
       }
     }
     if (!res.ok) {
       throw docSigningErrorFromResponse(res.status, json, res.headers.get('retry-after'));
+    }
+    // A 2xx that is not the JSON this route returns (a proxy's page, an empty
+    // body) is a failure, not an `undefined` result for the caller to trip on.
+    if (opts.expectBody !== false && (!parsed || json === null || typeof json !== 'object')) {
+      throw new DocSigningError(
+        'internal',
+        `${method} ${path} answered ${res.status} without the expected JSON body`,
+        { status: res.status, reason: 'invalid_response' },
+      );
     }
     return json;
   }

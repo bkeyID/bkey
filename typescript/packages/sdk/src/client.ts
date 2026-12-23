@@ -43,6 +43,20 @@ import { DocSigningClient } from './doc-signing.js';
  * });
  * ```
  */
+/**
+ * The token endpoint answered, and refused. `status` is its HTTP status, so a
+ * caller can tell a rejected credential (4xx) from a server that is down (5xx).
+ */
+export class BKeyTokenError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'BKeyTokenError';
+    this.status = status;
+  }
+}
+
 export class BKey {
   private baseUrl: string;
   private config: BKeyConfig;
@@ -124,7 +138,10 @@ export class BKey {
 
     const json = (await res.json()) as Record<string, unknown>;
     if (!res.ok) {
-      throw new Error(`Client credentials exchange failed: ${json.error_description ?? json.error ?? res.status}`);
+      throw new BKeyTokenError(
+        `Client credentials exchange failed: ${json.error_description ?? json.error ?? res.status}`,
+        res.status,
+      );
     }
 
     this.accessToken = json.access_token as string;
@@ -170,7 +187,10 @@ export class BKey {
 
     if (!res.ok) {
       this.accessToken = null;
-      throw new Error(`Token refresh failed: ${json.error_description ?? json.error ?? res.status}`);
+      throw new BKeyTokenError(
+        `Token refresh failed: ${json.error_description ?? json.error ?? res.status}`,
+        res.status,
+      );
     }
 
     this.accessToken = json.access_token as string;
