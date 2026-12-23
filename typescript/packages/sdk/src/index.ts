@@ -1,6 +1,6 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
-export { BKey } from './client.js';
+export { BKey, BKeyTokenError } from './client.js';
 export {
   pollAccessRequest,
   pollStoreRequest,
@@ -37,6 +37,8 @@ export {
   DocSigningIncompleteError,
   DocSigningTimeoutError,
   defaultPlacement,
+  MAX_DEFAULT_PLACEMENTS,
+  MIN_POLL_INTERVAL_MS,
 } from './doc-signing.js';
 export type {
   DocSigningErrorCode,

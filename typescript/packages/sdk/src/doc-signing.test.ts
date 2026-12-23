@@ -1,13 +1,15 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { BKey } from './client.js';
+import { BKey, BKeyTokenError } from './client.js';
 import {
   DocSigningError,
   DocSigningIncompleteError,
   DocSigningTimeoutError,
+  MAX_DEFAULT_PLACEMENTS,
   defaultPlacement,
   docSigningErrorFromResponse,
+  tokenError,
 } from './doc-signing.js';
 
 const API = 'https://api.bkey.id';
@@ -455,16 +457,176 @@ describe('docSigning.sendForSignature', () => {
   });
 });
 
+describe('docSigning hardening', () => {
+  it('sendForSignature refuses a 21st signer without placements before uploading', async () => {
+    const mock = stubFetch();
+    const signers = Array.from({ length: 21 }, (_, i) => `s${i}@example.com`);
+    await expect(
+      client().docSigning.sendForSignature({ file: new Uint8Array([1]), filename: 'a.pdf', signers }),
+    ).rejects.toMatchObject({ reason: 'placements_required' });
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('sendForSignature accepts a 21st signer who brings placements', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    const placements = [{ pageNumber: 1, x: 0.1, y: 0.1, width: 0.2, height: 0.05 }];
+    const signers = [
+      ...Array.from({ length: 20 }, (_, i) => `s${i}@example.com`),
+      { signerEmail: 'last@example.com', placements },
+    ];
+    await client().docSigning.sendForSignature({ file: new Uint8Array([1]), filename: 'a.pdf', signers });
+    expect((calls(mock)[1].body as { signers: unknown[] }).signers).toHaveLength(21);
+  });
+
+  it('sendForSignature refuses an empty idempotency key', async () => {
+    const mock = stubFetch();
+    await expect(
+      client().docSigning.sendForSignature(
+        { file: new Uint8Array([1]), filename: 'a.pdf', signers: ['a@example.com'] },
+        { idempotencyKey: '' },
+      ),
+    ).rejects.toMatchObject({ reason: 'invalid_idempotency_key' });
+    await expect(client().docSigning.send(ID, { idempotencyKey: '' })).rejects.toMatchObject({
+      reason: 'invalid_idempotency_key',
+    });
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['an HTML page', new Response('<html>portal</html>', { status: 200 })],
+    ['an empty body', new Response(null, { status: 200 })],
+    ['a JSON scalar', new Response('"ok"', { status: 200 })],
+  ])('a 2xx with %s is a DocSigningError, not undefined', async (_name, response) => {
+    stubFetch(response);
+    const err = (await client()
+      .docSigning.get(ID)
+      .catch((e: unknown) => e)) as DocSigningError;
+    expect(err).toBeInstanceOf(DocSigningError);
+    expect(err.code).toBe('internal');
+    expect(err.reason).toBe('invalid_response');
+    expect(err.status).toBe(200);
+  });
+
+  it('list does not report an unreadable 2xx as an empty page', async () => {
+    stubFetch(new Response('<html></html>', { status: 200 }));
+    await expect(client().docSigning.list()).rejects.toMatchObject({ reason: 'invalid_response' });
+  });
+
+  it.each([0, -1, Number.NaN])('waitForCompletion rejects pollIntervalMs %s', async (value) => {
+    const mock = stubFetch();
+    await expect(
+      client().docSigning.waitForCompletion(ID, { pollIntervalMs: value }),
+    ).rejects.toMatchObject({ code: 'invalid_argument' });
+    await expect(
+      client().docSigning.waitForCompletion(ID, { maxPollIntervalMs: value }),
+    ).rejects.toMatchObject({ code: 'invalid_argument' });
+    expect(mock).not.toHaveBeenCalled();
+  });
+
+  it('waitForCompletion never polls faster than the floor', async () => {
+    vi.useFakeTimers();
+    const mock = vi.fn().mockImplementation(async () => json(envelope('active')));
+    vi.stubGlobal('fetch', mock);
+    const done = client()
+      .docSigning.waitForCompletion(ID, { pollIntervalMs: 1, maxPollIntervalMs: 1, timeoutMs: 2000 })
+      .catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(2500);
+    expect(await done).toBeInstanceOf(DocSigningTimeoutError);
+    // 2 s at one poll per 500 ms: 5 reads, not thousands.
+    expect(mock.mock.calls.length).toBeLessThanOrEqual(5);
+  });
+});
+
+describe('docSigning token failures', () => {
+  it('classifies only a refusal as unauthenticated', () => {
+    expect(tokenError(new BKeyTokenError('bad secret', 401))).toMatchObject({
+      code: 'unauthenticated',
+      retryable: false,
+    });
+    expect(tokenError(new Error('No access token. Authenticate first.'))).toMatchObject({
+      code: 'unauthenticated',
+      retryable: false,
+    });
+    expect(tokenError(new BKeyTokenError('down', 503))).toMatchObject({
+      code: 'unavailable',
+      retryable: true,
+    });
+    expect(tokenError(new BKeyTokenError('slow down', 429)).code).toBe('resource_exhausted');
+    expect(tokenError(new TypeError('fetch failed'))).toMatchObject({
+      code: 'network',
+      retryable: true,
+    });
+    expect(tokenError(new DOMException('timed out', 'TimeoutError'))).toMatchObject({
+      code: 'timeout',
+      retryable: true,
+    });
+    expect(tokenError(new SyntaxError('Unexpected token <')).code).toBe('network');
+  });
+
+  it('a rejected client secret is unauthenticated', async () => {
+    stubFetch(json({ error: 'invalid_client', error_description: 'Bad credentials' }, 401));
+    const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
+    await expect(bkey.docSigning.get(ID)).rejects.toMatchObject({
+      code: 'unauthenticated',
+      status: 401,
+      message: 'Client credentials exchange failed: Bad credentials',
+    });
+  });
+
+  it('waitForCompletion keeps waiting when the token renewal drops', async () => {
+    vi.useFakeTimers();
+    const token = () => json({ access_token: 'tok', expires_in: 3600 });
+    const mock = stubFetch(
+      new TypeError('fetch failed'), // token exchange: connection dropped
+      json({ error: 'server_error' }, 503), // token exchange: endpoint down
+      token(),
+      json(envelope('completed')),
+    );
+    const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
+    const done = bkey.docSigning.waitForCompletion(ID, { pollIntervalMs: 500 });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(done).resolves.toMatchObject({ status: 'completed' });
+    expect(mock).toHaveBeenCalledTimes(4);
+  });
+
+  it('waitForCompletion stops at once when the credentials are refused', async () => {
+    const mock = stubFetch(json({ error: 'invalid_client' }, 401));
+    const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
+    await expect(bkey.docSigning.waitForCompletion(ID)).rejects.toMatchObject({
+      code: 'unauthenticated',
+    });
+    expect(mock).toHaveBeenCalledOnce();
+  });
+});
+
 describe('defaultPlacement', () => {
-  it('keeps every box inside the page for many signers', () => {
-    for (let i = 0; i < 40; i++) {
-      const p = defaultPlacement(i, 2);
+  it('keeps every box inside the page, and no two boxes overlap', () => {
+    const boxes = Array.from({ length: MAX_DEFAULT_PLACEMENTS }, (_, i) => defaultPlacement(i, 2));
+    for (const p of boxes) {
       expect(p.x).toBeGreaterThanOrEqual(0);
       expect(p.x + p.width).toBeLessThanOrEqual(1);
       expect(p.y).toBeGreaterThanOrEqual(0);
       expect(p.y + p.height).toBeLessThanOrEqual(1);
     }
+    for (let a = 0; a < boxes.length; a++) {
+      for (let b = a + 1; b < boxes.length; b++) {
+        const [p, q] = [boxes[a], boxes[b]];
+        const apart =
+          p.x + p.width <= q.x || q.x + q.width <= p.x ||
+          p.y + p.height <= q.y || q.y + q.height <= p.y;
+        expect(apart, `boxes ${a} and ${b}`).toBe(true);
+      }
+    }
     expect(defaultPlacement(0, 0).pageNumber).toBe(1);
+  });
+
+  it('refuses a signer beyond what fits instead of stacking boxes', () => {
+    expect(() => defaultPlacement(MAX_DEFAULT_PLACEMENTS, 2)).toThrow(DocSigningError);
+    expect(() => defaultPlacement(-1, 2)).toThrow(DocSigningError);
   });
 });
 
@@ -534,8 +696,8 @@ describe('docSigning.waitForCompletion', () => {
       apiError(503, 'unavailable', 'try later'),
       json(envelope('completed')),
     );
-    const done = client().docSigning.waitForCompletion(ID, { pollIntervalMs: 100 });
-    await vi.advanceTimersByTimeAsync(1000);
+    const done = client().docSigning.waitForCompletion(ID, { pollIntervalMs: 500 });
+    await vi.advanceTimersByTimeAsync(3000);
     await expect(done).resolves.toMatchObject({ status: 'completed' });
     expect(mock).toHaveBeenCalledTimes(3);
   });
