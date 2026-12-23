@@ -10,7 +10,17 @@ import {
   DocSigningTimeoutError,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { createClient, resolveApiUrl, type RequireConfigOptions } from '../lib/config.js';
+import {
+  agentProfileExists,
+  createClient,
+  humanProfileExists,
+  loadAgentConfig,
+  loadConfig,
+  resolveApiUrl,
+  resolvePrincipal,
+  resolveProfileName,
+  type RequireConfigOptions,
+} from '../lib/config.js';
 import {
   formatAuditEvent,
   formatEnvelope,
@@ -20,6 +30,7 @@ import {
   isUuid,
   matchFingerprint,
   parseSigner,
+  publicApiUrl,
   safePdfName,
   sha256Hex,
   startsWithPdfHeader,
@@ -46,9 +57,37 @@ export interface DocsignDeps {
   exit: (code: number) => never;
 }
 
+/**
+ * Why there are no credentials to act with, or null when there are. Checked
+ * before `createClient`, which prints to stderr and ends the process itself
+ * when a profile is missing — bypassing `--json`.
+ */
+export function missingCredentials(opts: RequireConfigOptions): string | null {
+  if (process.env.BKEY_ACCESS_TOKEN) return null;
+  if (process.env.BKEY_CLIENT_ID && process.env.BKEY_CLIENT_SECRET) return null;
+  const who = resolvePrincipal(opts);
+  const setup = who === 'human' ? '`bkey auth login`' : '`bkey auth setup-agent --save`';
+  const name = resolveProfileName(who, opts);
+  if (!name) return `Not logged in: no default ${who} profile. Run ${setup} first.`;
+  const exists = who === 'human' ? humanProfileExists(name) : agentProfileExists(name);
+  return exists ? null : `No ${who} profile named "${name}". Run ${setup} to create one.`;
+}
+
 const defaultDeps: DocsignDeps = {
-  api: (opts) => createClient(opts).docSigning,
-  publicApi: () => new BKey({ apiUrl: resolveApiUrl() }).docSigning,
+  api: (opts) => {
+    const missing = missingCredentials(opts);
+    if (missing) throw new DocSigningError('unauthenticated', missing);
+    return createClient(opts).docSigning;
+  },
+  publicApi: () =>
+    new BKey({
+      apiUrl: publicApiUrl({
+        env: process.env,
+        humanApiUrl: loadConfig()?.apiUrl,
+        agentApiUrl: loadAgentConfig()?.apiUrl,
+        fallback: resolveApiUrl(),
+      }),
+    }).docSigning,
   fetch: (...args) => fetch(...args),
   out: (line) => console.log(line),
   err: (line) => console.error(line),
@@ -97,7 +136,9 @@ function positiveInt(label: string, max?: number): (raw: string) => number {
 }
 
 function hint(err: DocSigningError): string {
-  if (err.code === 'unauthenticated') return ' (run `bkey auth login`)';
+  if (err.code === 'unauthenticated' && !err.message.includes('`bkey auth')) {
+    return ' (run `bkey auth login`)';
+  }
   if (err.code === 'resource_exhausted' && err.retryAfterSeconds !== undefined) {
     return ` (retry in ${err.retryAfterSeconds}s)`;
   }

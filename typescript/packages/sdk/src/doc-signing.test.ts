@@ -593,6 +593,36 @@ describe('docSigning token failures', () => {
     expect(mock).toHaveBeenCalledTimes(4);
   });
 
+  it('an abort during token renewal ends the wait at once, as an abort', async () => {
+    // The token endpoint never answers.
+    const mock = vi.fn().mockImplementation(() => new Promise(() => undefined));
+    vi.stubGlobal('fetch', mock);
+    const controller = new AbortController();
+    const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
+    const started = Date.now();
+    const done = bkey.docSigning
+      .waitForCompletion(ID, { signal: controller.signal })
+      .catch((e: unknown) => e);
+    await new Promise((r) => setTimeout(r, 20));
+    controller.abort();
+    const err = (await done) as DocSigningError;
+    expect(err).toBeInstanceOf(DocSigningError);
+    expect(err.code).toBe('aborted');
+    expect(err.retryable).toBe(false);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(mock).toHaveBeenCalledOnce();
+  });
+
+  it('a token failure after the caller aborted is an abort, not a timeout', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    stubFetch(new DOMException('timed out', 'TimeoutError'));
+    const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
+    await expect(bkey.docSigning.get(ID, { signal: controller.signal })).rejects.toMatchObject({
+      code: 'aborted',
+    });
+  });
+
   it('waitForCompletion stops at once when the credentials are refused', async () => {
     const mock = stubFetch(json({ error: 'invalid_client' }, 401));
     const bkey = new BKey({ apiUrl: API, clientId: 'c', clientSecret: 's' });
