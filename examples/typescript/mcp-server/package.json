@@ -2,7 +2,7 @@
   "name": "@bkey-example/mcp-server",
   "version": "0.1.0",
   "private": true,
-  "description": "MCP server that gates tool calls behind BKey biometric approval.",
+  "description": "MCP server that gates tool calls behind BKey biometric approval, with document-signing tools.",
   "type": "module",
   "bin": {
     "bkey-mcp-example": "dist/index.js"
@@ -11,11 +11,12 @@
     "build": "tsc",
     "start": "node dist/index.js",
     "dev": "tsx src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit -p tsconfig.test.json",
+    "test": "tsx --test src/doc-signing.test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.29.0",
-    "@bkey/sdk": "^0.2.0",
+    "@bkey/sdk": "^0.3.0",
     "@bkey/node": "^0.1.0",
     "zod": "^3.23.0"
   },

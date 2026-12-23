@@ -20,13 +20,36 @@ Every tool call produces a signed, auditable attestation: who approved, when, fo
 
 ## What it exposes
 
-A single MCP tool:
+The deploy gate:
 
 | Tool | Arguments | Behavior |
 |---|---|---|
 | `deploy_to_production` | `service: string`, `ref: string` | Blocks until operator biometrically approves on phone; then runs a mock deploy and returns the verified approver DID + deployment ID. |
 
 The deploy itself is a stub — replace `runDeploy()` in `src/index.ts` with your real pipeline call (GitHub Actions dispatch, `kubectl apply`, Terraform run, etc.).
+
+### Document-signing tools
+
+The server also exposes four tools built on `bkey.docSigning` (see [`src/doc-signing.ts`](./src/doc-signing.ts)):
+
+| Tool | Arguments | Behavior |
+|---|---|---|
+| `send_document_for_signature` | `file_path`, `title`, `signers[]` (`email` or `did`, optional `name`), `expires_in_days?`, `sequential?` | Uploads a local PDF and asks each signer to sign on their own phone. Returns once sent, not once signed. |
+| `get_signature_request` | `envelope_id` | Status of the request and of each signer. Read-only. |
+| `list_signature_requests` | `status?`, `limit?` | Your requests, newest first. Read-only. |
+| `void_signature_request` | `envelope_id`, `reason` | Cancels a request that is not completed. |
+
+The agent never signs a document and cannot sign for anyone: signing happens on each signer's phone.
+
+Sending and voiding reach other people, so both use the gate this example is about: the operator approves on their phone (`bkey.approve` → `verifyToken`) before anything is sent. The tools are also annotated for MCP clients (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `BKEY_DOCSIGN_APPROVAL` | `on` | `off` lets the agent send and void without asking the operator. |
+| `BKEY_DOCSIGN_APPROVAL_SCOPE` | `approve:action` | Scope requested and verified for that approval. |
+| `BKEY_DOCSIGN_DIR` | unset | When set, only PDFs inside this directory can be sent. |
+
+`send_document_for_signature` only reads files that end in `.pdf`, start like a PDF, and are at most 15 MB. Run the tests with `npm test`.
 
 ## The pattern works for any sensitive action
 
@@ -62,7 +85,7 @@ One scope per action. One JTI per approval. Replay-resistant by default.
 
 ## Setup
 
-This example installs `@bkey/sdk` and `@bkey/node` straight from npm — it's a standalone package you can copy out of the monorepo unchanged.
+This example installs `@bkey/sdk` and `@bkey/node` straight from npm — it's a standalone package you can copy out of the monorepo unchanged. The document-signing tools need `@bkey/sdk` 0.3.0 or later.
 
 ```bash
 cd examples/typescript/mcp-server
