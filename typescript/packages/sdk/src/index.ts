@@ -31,3 +31,42 @@ export type {
   MppAuthorizeResponse,
   MppPollResponse,
 } from './types.js';
+export {
+  DocSigningClient,
+  DocSigningError,
+  DocSigningIncompleteError,
+  DocSigningTimeoutError,
+  defaultPlacement,
+} from './doc-signing.js';
+export type {
+  DocSigningErrorCode,
+  DocSigningErrorReason,
+  DocSigningTransport,
+} from './doc-signing.js';
+export { TERMINAL_ENVELOPE_STATUSES } from './doc-signing-types.js';
+export type {
+  AuditEvent,
+  CreateEnvelopeInput,
+  DocSigningCallOptions,
+  DocSigningDocument,
+  DocSigningPage,
+  DocSigningWriteOptions,
+  DocumentDownload,
+  Envelope,
+  EnvelopeSigner,
+  EnvelopeStatus,
+  ListEnvelopesParams,
+  Placement,
+  PlacementType,
+  SendForSignatureInput,
+  SendForSignatureResult,
+  SignerInput,
+  SignerRole,
+  SignerShorthand,
+  SignerStatus,
+  SigningOrder,
+  UploadDocumentInput,
+  VerificationResult,
+  VerifiedSigner,
+  WaitForCompletionOptions,
+} from './doc-signing-types.js';

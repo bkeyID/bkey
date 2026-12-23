@@ -19,6 +19,7 @@ import type {
   MppPollResponse,
 } from './types.js';
 import { POLL_INTERVAL_MS, DEFAULT_APPROVAL_TIMEOUT_MS } from './poll.js';
+import { DocSigningClient } from './doc-signing.js';
 
 /**
  * BKey SDK client.
@@ -60,8 +61,18 @@ export class BKey {
    */
   reloadConfig?: () => BKeyConfig | null;
 
+  /**
+   * Document signing: send a PDF for signature and follow it to completion.
+   * See `DocSigningClient`.
+   */
+  readonly docSigning: DocSigningClient;
+
   constructor(config: BKeyConfig) {
     this.baseUrl = config.apiUrl.replace(/\/$/, '');
+    this.docSigning = new DocSigningClient({
+      baseUrl: this.baseUrl,
+      getToken: () => this.getValidToken(),
+    });
     this.config = config;
     this.accessToken = config.accessToken ?? null;
     this.tokenExpiresAt = config.tokenExpiresAt
