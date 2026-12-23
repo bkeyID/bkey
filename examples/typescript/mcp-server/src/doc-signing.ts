@@ -13,6 +13,7 @@
  */
 
 import { createHash } from 'node:crypto';
+import { constants } from 'node:fs';
 import { open, realpath, stat } from 'node:fs/promises';
 import { basename, isAbsolute, sep } from 'node:path';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -134,12 +135,21 @@ export interface PdfFile {
  * the path that passed the directory check is confirmed to be the very file
  * that was opened. Swapping the path afterwards changes nothing.
  */
-export async function readPdf(filePath: string, allowedDir?: string): Promise<PdfFile> {
+export async function readPdf(
+  filePath: string,
+  allowedDir?: string,
+  /** For tests: runs once the file is open, before the checks. */
+  hooks: { afterOpen?: () => Promise<void> } = {},
+): Promise<PdfFile> {
   if (!isAbsolute(filePath)) throw new Error('file_path must be an absolute path');
   if (!filePath.toLowerCase().endsWith('.pdf')) throw new Error('file_path must end in .pdf');
 
-  const handle = await open(filePath, 'r');
+  // O_NONBLOCK: opening a FIFO for reading otherwise waits for a writer, and
+  // a few such calls would tie up every file operation of the server. It has
+  // no effect on a regular file, which is the only kind accepted below.
+  const handle = await open(filePath, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   try {
+    await hooks.afterOpen?.();
     const opened = await handle.stat();
     if (!opened.isFile()) throw new Error('file_path is not a file');
     if (opened.size > MAX_PDF_BYTES) throw new Error('The PDF is larger than 15 MB');
@@ -187,16 +197,40 @@ export const MAX_APPROVAL_MESSAGE = 500;
 const MAX_TITLE_SHOWN = 60;
 const MAX_FILENAME_SHOWN = 40;
 
-/** One line, no control characters, at most `max` characters, cut with an ellipsis. */
-function shown(value: string, max: number): string {
-  const line = value.replace(/[\u0000-\u001f\u007f\s]+/g, ' ').trim();
+/**
+ * Characters that can hide or reorder text on screen without showing:
+ * controls (Cc), format characters such as bidi overrides, isolates and
+ * zero-width marks (Cf), and line and paragraph separators (Zl, Zp).
+ */
+const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+const INVISIBLE_ALL = new RegExp(INVISIBLE.source, 'gu');
+
+/**
+ * Text the agent chose, made safe to show the operator: invisible characters
+ * removed, whitespace collapsed to single spaces, double quotes of every kind
+ * turned into apostrophes (the title is shown inside double quotes, and must
+ * not be able to close them), at most `max` characters, cut with an ellipsis.
+ */
+export function shown(value: string, max: number): string {
+  const line = value
+    .replace(INVISIBLE_ALL, ' ')
+    .replace(/["\u201c\u201d\u201e\u201f\u00ab\u00bb\uff02]/g, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 }
 
+/** True for an address that can be shown exactly as it will be used. */
+export function isPlainRecipient(value: string): boolean {
+  return value.length > 0 && !INVISIBLE.test(value) && !/[\s,"]/.test(value);
+}
+
 /**
- * What the operator approves for a send. Every recipient is in the message,
- * always: the title and file name are shortened to make room, the recipients
- * never are. If they still do not fit, there is no request, and the send is
+ * What the operator approves for a send. The recipients come first, before
+ * anything the agent chose, and every one is there, always: the title and
+ * file name are shortened to make room, the recipients never are, and they
+ * are shown exactly (an address with invisible characters is refused, not
+ * cleaned). If they still do not fit, there is no request, and the send is
  * refused. The file is named by its SHA-256 and size as well, so two files
  * called `nda.pdf` do not produce the same prompt.
  */
@@ -205,10 +239,12 @@ export function sendApprovalRequest(
   file: Pick<PdfFile, 'bytes' | 'filename' | 'sha256'>,
   recipients: string[],
 ): ApprovalRequest | null {
+  if (recipients.length === 0 || !recipients.every(isPlainRecipient)) return null;
   const list = recipients.join(', ');
   const message =
-    `Send "${shown(title, MAX_TITLE_SHOWN)}" for signature to ${recipients.length} ` +
+    `Send for signature to ${recipients.length} ` +
     `${recipients.length === 1 ? 'person' : 'people'}: ${list}. ` +
+    `Title "${shown(title, MAX_TITLE_SHOWN)}". ` +
     `File ${shown(file.filename, MAX_FILENAME_SHOWN)}, ${file.bytes.length} bytes, ` +
     `sha256 ${file.sha256.slice(0, 16)}…`;
   if (message.length > MAX_APPROVAL_MESSAGE) return null;
@@ -282,10 +318,18 @@ export function registerDocSigningTools(server: McpServer, opts: DocSigningTools
     },
     async ({ file_path, title, signers, expires_in_days, sequential }) => {
       try {
+        const recipients = signers.map((s) => (s.email ?? s.did)!);
+        const odd = recipients.filter((r) => !isPlainRecipient(r));
+        if (odd.length > 0) {
+          return text(
+            `Not sent: ${odd.length} recipient address(es) contain invisible or formatting ` +
+              'characters, spaces, commas or quotes. Give each address exactly as it is.',
+            true,
+          );
+        }
         const file = await readPdf(file_path, allowedDir);
         const { bytes, filename } = file;
         if (approve) {
-          const recipients = signers.map((s) => (s.email ?? s.did)!);
           const request = sendApprovalRequest(title, file, recipients);
           if (!request) {
             return text(

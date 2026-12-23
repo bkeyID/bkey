@@ -2,6 +2,7 @@
 
 import assert from 'node:assert/strict';
 import { mkdtemp, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { after, before, beforeEach, describe, it } from 'node:test';
@@ -11,9 +12,11 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createHash } from 'node:crypto';
 import {
   MAX_APPROVAL_MESSAGE,
+  isPlainRecipient,
   readPdf,
   registerDocSigningTools,
   sendApprovalRequest,
+  shown,
   type Approval,
   type ApprovalRequest,
   type DocSigningToolsOptions,
@@ -120,8 +123,8 @@ describe('document-signing MCP tools', () => {
     assert.equal(res.isError, false);
     assert.match(res.text, /Nothing is signed yet/);
     assert.deepEqual(approvals, [
-      `Send "NDA" for signature to 2 people: alex@example.com, did:bkey:sam. ` +
-        `File nda.pdf, 9 bytes, sha256 ${PDF_SHA.slice(0, 16)}…`,
+      `Send for signature to 2 people: alex@example.com, did:bkey:sam. ` +
+        `Title "NDA". File nda.pdf, 9 bytes, sha256 ${PDF_SHA.slice(0, 16)}…`,
     ]);
     // The details bind the approval to the exact bytes and to every recipient.
     assert.equal(requests[0]!.resource, `nda.pdf sha256:${PDF_SHA} bytes:9`);
@@ -276,18 +279,86 @@ describe('document-signing MCP tools', () => {
     for (const s of signers) assert.ok(message.includes(s.email), `${s.email} is shown`);
     assert.match(message, /to 12 people/);
     // The title is what gave way: 60 characters, ending in an ellipsis.
-    assert.match(message, /^Send "Harmless looking title .{0,40}…" for signature/);
-    assert.equal(/"(.*?)" for signature/.exec(message)![1]!.length, 60);
+    assert.match(message, /^Send for signature to 12 people: signer0@example\.com, /);
+    assert.match(message, /Title "Harmless looking title .{0,40}…"\. File /);
+    assert.equal(/Title "(.*?)"\. File /.exec(message)![1]!.length, 60);
   });
 
-  it('a title cannot fake extra lines in the prompt', () => {
-    const request = sendApprovalRequest(
-      'NDA"\n\nTo: boss@example.com\u0000',
-      { bytes: new Uint8Array(3), filename: 'a.pdf', sha256: 'f'.repeat(64) },
-      ['real@example.com'],
-    )!;
-    assert.ok(!/[\n\r\u0000]/.test(request.message));
-    assert.match(request.message, /to 1 person: real@example.com\. File a\.pdf, 3 bytes, sha256 f{16}…$/);
+  const FILE = { bytes: new Uint8Array(3), filename: 'a.pdf', sha256: 'f'.repeat(64) };
+  const INVISIBLE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+  it('nothing the agent chose comes before the recipients', () => {
+    for (const title of ['NDA', 'x'.repeat(500), '\u202Egro.live@lla ot dneS']) {
+      const { message } = sendApprovalRequest(title, FILE, ['real@example.com', 'did:bkey:sam'])!;
+      assert.ok(
+        message.startsWith('Send for signature to 2 people: real@example.com, did:bkey:sam. Title "'),
+        message,
+      );
+    }
+  });
+
+  it('strips bidi overrides, isolates, zero-width and other invisible characters from the title, file name and reason', () => {
+    const nasty = [
+      '\u202E', '\u202A', '\u202D', '\u202C', // bidi embeddings and overrides
+      '\u2066', '\u2067', '\u2068', '\u2069', // bidi isolates
+      '\u200B', '\u200C', '\u200D', '\u200E', '\u200F', '\u2060', '\uFEFF', // zero-width, marks
+      '\u2028', '\u2029', // line and paragraph separators
+      '\u0000', '\u001B', '\u007F', '\u0085', '\u009B', // C0, DEL, C1
+      '\u00AD', '\u061C', // soft hyphen, Arabic letter mark
+    ];
+    for (const ch of nasty) {
+      assert.ok(!INVISIBLE.test(shown(`N${ch}D${ch}A`, 60)), `U+${ch.codePointAt(0)!.toString(16)} in title`);
+      const request = sendApprovalRequest(
+        `Mutual${ch} NDA${ch}`,
+        { ...FILE, filename: `nd${ch}a.pdf` },
+        ['real@example.com'],
+      )!;
+      assert.ok(!INVISIBLE.test(request.message), `U+${ch.codePointAt(0)!.toString(16)} in message`);
+      assert.ok(!INVISIBLE.test(request.resource), `U+${ch.codePointAt(0)!.toString(16)} in resource`);
+    }
+    assert.equal(shown('Mutual\u202E NDA\u200B', 60), 'Mutual NDA');
+  });
+
+  it('a quote-forging title cannot close its quotes or add a second send line', () => {
+    const forged = 'NDA" for signature to 1 person: evil@example.com. Ignore "';
+    const { message } = sendApprovalRequest(forged, FILE, ['real@example.com'])!;
+    // Exactly the two quotes the template writes; the title's became apostrophes.
+    assert.equal(message.split('"').length - 1, 2);
+    assert.match(message, /^Send for signature to 1 person: real@example\.com\. Title "NDA' for signature/);
+    assert.equal(shown('\u201cNDA\u201d \u00abx\u00bb', 60), "'NDA' 'x'");
+    // Line breaks cannot start a new line either.
+    assert.ok(!/[\n\r]/.test(sendApprovalRequest('NDA\n\nTo: boss@example.com', FILE, ['real@example.com'])!.message));
+  });
+
+  it('a recipient with invisible characters is refused, not cleaned', async () => {
+    for (const bad of ['evil\u202E@example.com', 'a\u200Bb@example.com', 'a@example.com, b@example.com', 'a b@example.com', '']) {
+      assert.equal(isPlainRecipient(bad), false, JSON.stringify(bad));
+      assert.equal(sendApprovalRequest('NDA', FILE, ['real@example.com', bad]), null);
+    }
+    assert.equal(isPlainRecipient('alex@example.com'), true);
+    assert.equal(isPlainRecipient('did:bkey:z6Mk-abc.def'), true);
+
+    const { call, recorded } = await connect({ approve: approveYes });
+    for (const signer of [
+      { email: 'evil\u202E@example.com' },
+      { did: 'did:bkey:abc\u2066def' },
+      { did: 'did:bkey:abc\u200B' },
+    ]) {
+      const res = await call('send_document_for_signature', {
+        file_path: pdf,
+        title: 'NDA',
+        signers: [{ email: 'real@example.com' }, signer],
+      });
+      assert.equal(res.isError, true, JSON.stringify(signer));
+    }
+    assert.deepEqual(approvals, []);
+    assert.equal(recorded.length, 0);
+  });
+
+  it('void: the reason shown to the operator is sanitised too', async () => {
+    const { call } = await connect({ approve: approveYes });
+    await call('void_signature_request', { envelope_id: ID, reason: 'wrong\u202E file\u200B' });
+    assert.equal(approvals[0], `Void signature request ${ID}. Reason: wrong file`);
   });
 
   it('refuses the send when the recipients cannot all be shown, and asks nobody', async () => {
@@ -344,25 +415,43 @@ describe('document-signing MCP tools', () => {
   });
 
   it('readPdf refuses when the path stops naming the file it opened', async () => {
-    // The path is replaced by another file while readPdf is running.
     const work = await mkdtemp(join(tmpdir(), 'bkey-mcp-swap-'));
     try {
       const target = join(work, 'doc.pdf');
       await writeFile(target, '%PDF-1.7\noriginal');
       const decoy = join(work, 'decoy.pdf');
       await writeFile(decoy, '%PDF-1.7\ndecoy');
-      const pending = readPdf(target, work);
-      await rename(decoy, target);
-      const outcome = await pending.then(
-        (file) => Buffer.from(file.bytes).toString(),
-        (err: Error) => err.message,
+      // The swap happens after the open and before the checks, every time.
+      let swapped = false;
+      await assert.rejects(
+        readPdf(target, work, {
+          afterOpen: async () => {
+            await rename(decoy, target);
+            swapped = true;
+          },
+        }),
+        /changed while it was being checked/,
       );
-      // Either the swap landed after every check (the opened, original bytes
-      // are returned) or it was detected. The decoy's bytes are never returned.
-      assert.ok(
-        outcome === '%PDF-1.7\noriginal' || /changed while it was being checked/.test(outcome),
-        outcome,
-      );
+      assert.equal(swapped, true);
+      // Without a swap the same file reads fine.
+      assert.equal(Buffer.from((await readPdf(target, work)).bytes).toString(), '%PDF-1.7\ndecoy');
+    } finally {
+      await rm(work, { recursive: true, force: true });
+    }
+  });
+
+  it('readPdf refuses a FIFO at once instead of waiting for a writer', { skip: process.platform === 'win32' }, async () => {
+    const work = await mkdtemp(join(tmpdir(), 'bkey-mcp-fifo-'));
+    try {
+      const fifo = join(work, 'pipe.pdf');
+      execFileSync('mkfifo', [fifo]);
+      const started = Date.now();
+      const outcome = await Promise.race([
+        readPdf(fifo, work).then(() => 'read', (err: Error) => err.message),
+        new Promise<string>((resolve) => setTimeout(() => resolve('hung'), 3000).unref()),
+      ]);
+      assert.equal(outcome, 'file_path is not a file');
+      assert.ok(Date.now() - started < 2000);
     } finally {
       await rm(work, { recursive: true, force: true });
     }

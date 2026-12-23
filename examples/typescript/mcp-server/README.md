@@ -41,7 +41,7 @@ The server also exposes four tools built on `bkey.docSigning` (see [`src/doc-sig
 
 The agent never signs a document and cannot sign for anyone: signing happens on each signer's phone.
 
-Sending and voiding reach other people, so both use the gate this example is about: the operator approves on their phone (`bkey.approve` → `verifyToken`) before anything is sent. The prompt always names every recipient: a long title is shortened to make room, and if the recipients still do not fit in the prompt's 500 characters the send is refused rather than shown in part. It also names the file by SHA-256 and size, in short in the message and in full in the approval's `actionDetails` (`resource`, `recipient`). The tools are also annotated for MCP clients (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
+Sending and voiding reach other people, so both use the gate this example is about: the operator approves on their phone (`bkey.approve` → `verifyToken`) before anything is sent. The prompt starts with the recipients, before anything the agent chose, and always names every one: invisible and text-reordering characters and double quotes are removed from the title, file name and reason (an address containing any is refused), a long title is shortened to make room, and if the recipients still do not fit in the prompt's 500 characters the send is refused rather than shown in part. It also names the file by SHA-256 and size, in short in the message and in full in the approval's `actionDetails` (`resource`, `recipient`). The tools are also annotated for MCP clients (`readOnlyHint`, `destructiveHint`, `openWorldHint`).
 
 | Variable | Default | Meaning |
 |---|---|---|
