@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { BKey, DocSigningError, DocSigningIncompleteError, DocSigningTimeoutError } from '@bkey/sdk';
 import type { Envelope } from '@bkey/sdk';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
-import { matchFingerprint, parseSigner, safePdfName, sha256Hex } from '../lib/docsign.js';
+import { matchFingerprint, parseSigner, publicApiUrl, safePdfName, sha256Hex } from '../lib/docsign.js';
 
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
 const PDF = Buffer.from('%PDF-1.7\n%test\n');
@@ -189,12 +189,125 @@ describe('safePdfName', () => {
     expect(safePdfName(server, ID)).toBe(expected);
   });
 
+  it.each(['nul.pdf', 'CON.pdf', 'aux', 'prn.txt.pdf', 'COM1.pdf', 'lpt9.pdf', ' nul .pdf', 'x/NUL'])(
+    'a Windows device name (%j) falls back to the id',
+    (server) => {
+      expect(safePdfName(server, ID)).toBe(`${ID}.pdf`);
+    },
+  );
+
+  it('keeps names that only resemble a device name', () => {
+    expect(safePdfName('console.pdf', ID)).toBe('console.pdf');
+    expect(safePdfName('com10.pdf', ID)).toBe('com10.pdf');
+    expect(safePdfName('null.pdf', ID)).toBe('null.pdf');
+  });
+
   it('bounds the length, lower-cases a UUID fallback, and never trusts a non-UUID id', () => {
     const long = safePdfName('x'.repeat(500) + '.pdf', ID);
     expect(long).toHaveLength(100);
     expect(long.endsWith('.pdf')).toBe(true);
     expect(safePdfName(null, ID2)).toBe(`${ID}.pdf`);
     expect(safePdfName(undefined, '../../evil')).toBe('document.pdf');
+  });
+});
+
+describe('publicApiUrl', () => {
+  const fallback = 'https://api.bkey.id';
+  it('prefers the environment, then the human profile, then the agent profile, then production', () => {
+    const profiles = { humanApiUrl: 'https://human.example/', agentApiUrl: 'https://agent.example' };
+    expect(publicApiUrl({ env: { BKEY_API_URL: 'https://env.example/' }, ...profiles, fallback })).toBe('https://env.example');
+    expect(publicApiUrl({ env: { BKEY_BASE_URL: 'https://old.example' }, ...profiles, fallback })).toBe('https://old.example');
+    expect(publicApiUrl({ env: {}, ...profiles, fallback })).toBe('https://human.example');
+    expect(publicApiUrl({ env: {}, humanApiUrl: null, agentApiUrl: 'https://agent.example', fallback })).toBe('https://agent.example');
+    expect(publicApiUrl({ env: {}, fallback })).toBe(fallback);
+  });
+});
+
+describe('not logged in (the real credential lookup, empty home directory)', () => {
+  const saved = { ...process.env };
+  let home: string;
+  let real: typeof import('./docsign.js');
+
+  beforeEach(async () => {
+    home = mkdtempSync(join(tmpdir(), 'bkey-home-'));
+    for (const key of ['BKEY_ACCESS_TOKEN', 'BKEY_CLIENT_ID', 'BKEY_CLIENT_SECRET', 'BKEY_PROFILE', 'BKEY_MODE']) {
+      delete process.env[key];
+    }
+    process.env.HOME = home;
+    process.env.USERPROFILE = home;
+    // The profile store fixes its directory when first imported, so the
+    // modules are loaded afresh with HOME pointing at the empty directory.
+    // Nothing here reads the real ~/.bkey.
+    vi.resetModules();
+    real = await import('./docsign.js');
+    const { homedir } = await import('node:os');
+    expect(homedir()).toBe(home);
+  });
+
+  afterEach(() => {
+    // Key by key: replacing process.env itself would detach it from the process.
+    for (const key of Object.keys(process.env)) {
+      if (!(key in saved)) delete process.env[key];
+    }
+    Object.assign(process.env, saved);
+    vi.resetModules();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const runReal = async (...argv: string[]) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    // Only output and exit are replaced: `api` is the real default.
+    const command = real.buildDocsignCommand({
+      out: (l) => out.push(l),
+      err: (l) => err.push(l),
+      exit: (code: number): never => {
+        throw new Exit(code);
+      },
+    });
+    const code = await command.parseAsync(argv, { from: 'user' }).then(
+      () => 0,
+      (e) => (e instanceof Exit ? e.code : Promise.reject(e)),
+    );
+    return { out, err, code };
+  };
+
+  it('says why, for each principal', () => {
+    expect(real.missingCredentials({})).toContain('no default human profile');
+    expect(real.missingCredentials({ agent: true })).toContain('bkey auth setup-agent');
+    expect(real.missingCredentials({ profile: 'work' })).toContain('No human profile named "work"');
+    process.env.BKEY_ACCESS_TOKEN = 'tok';
+    expect(real.missingCredentials({})).toBeNull();
+  });
+
+  it.each([
+    ['status', ID],
+    ['list'],
+    ['void', ID],
+    ['audit', ID],
+    ['download', ID],
+  ])('%s --json prints one JSON error object and exits 1', async (...argv) => {
+    const res = await runReal(...argv.filter(Boolean), '--json');
+    expect(res.code).toBe(1);
+    expect(res.out).toHaveLength(1);
+    expect(JSON.parse(res.out[0]!)).toEqual({
+      error: {
+        code: 'unauthenticated',
+        message: 'Not logged in: no default human profile. Run `bkey auth login` first.',
+      },
+    });
+    expect(res.err).toEqual([]);
+  });
+
+  it('send --json does the same, and without --json the reason goes to stderr', async () => {
+    const res = await runReal('send', pdfPath, '--signer', 'a@example.com', '--json');
+    expect(res.code).toBe(1);
+    expect(JSON.parse(res.out.join('\n')).error.code).toBe('unauthenticated');
+
+    const plain = await runReal('status', ID);
+    expect(plain.code).toBe(1);
+    expect(plain.out).toEqual([]);
+    expect(plain.err).toEqual(['Failed: Not logged in: no default human profile. Run `bkey auth login` first.']);
   });
 });
 

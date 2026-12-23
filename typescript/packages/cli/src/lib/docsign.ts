@@ -83,7 +83,33 @@ export function safePdfName(serverName: unknown, id: string): string {
     .replace(/^[.\s]+/, '')
     .replace(/[.\s]+$/, '')
     .slice(0, 96);
-  return stem ? `${stem}.pdf` : fallback;
+  // Windows opens the device, not a file, for these names whatever follows
+  // the first dot: a write to `nul.pdf` succeeds and leaves nothing on disk.
+  if (!stem || WINDOWS_DEVICE_NAME.test(stem.split('.')[0]!.trim())) return fallback;
+  return `${stem}.pdf`;
+}
+
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
+
+/**
+ * The API the public `verify` asks: the same one the other commands would
+ * use. An explicit `BKEY_API_URL` (or the deprecated `BKEY_BASE_URL`) wins,
+ * as it does for credentials from the environment; otherwise the default
+ * human profile's API, then the default agent profile's, then production.
+ */
+export function publicApiUrl(sources: {
+  env: { BKEY_API_URL?: string; BKEY_BASE_URL?: string };
+  humanApiUrl?: string | null;
+  agentApiUrl?: string | null;
+  fallback: string;
+}): string {
+  const url =
+    sources.env.BKEY_API_URL ||
+    sources.env.BKEY_BASE_URL ||
+    sources.humanApiUrl ||
+    sources.agentApiUrl ||
+    sources.fallback;
+  return url.replace(/\/$/, '');
 }
 
 const PDF_MAGIC = Buffer.from('%PDF-');
