@@ -304,6 +304,25 @@ function toBytes(file: Uint8Array | ArrayBuffer): Uint8Array {
   return file instanceof Uint8Array ? file : new Uint8Array(file);
 }
 
+/**
+ * Settle with `promise`, or reject as `aborted` the moment `signal` fires.
+ * The token fetch takes no signal of its own; this stops waiting for it.
+ */
+function abortable<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DocSigningError('aborted', 'The request was aborted'));
+    if (signal.aborted) {
+      // Still observe the promise, so a later rejection is not unhandled.
+      promise.catch(() => undefined);
+      onAbort();
+      return;
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener('abort', onAbort));
+  });
+}
+
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -456,7 +475,11 @@ export class DocSigningClient {
     });
   }
 
-  /** Every recorded event, newest first. `GET /v1/doc-signing/envelopes/:id/audit` */
+  /**
+   * Every recorded event, newest first, as the API returns them. (The CLI's
+   * `bkey docsign audit` reverses this and prints oldest first.)
+   * `GET /v1/doc-signing/envelopes/:id/audit`
+   */
   async auditTrail(id: string, opts: DocSigningCallOptions = {}): Promise<AuditEvent[]> {
     return (await this.request('GET', `/envelopes/${encodeURIComponent(id)}/audit`, {
       auth: true,
@@ -638,8 +661,13 @@ export class DocSigningClient {
     if (opts.auth) {
       let token: string;
       try {
-        token = await this.transport.getToken();
+        token = await abortable(this.transport.getToken(), opts.signal);
       } catch (cause) {
+        if (cause instanceof DocSigningError) throw cause;
+        // The caller's abort wins over whatever the token fetch then reports.
+        if (opts.signal?.aborted) {
+          throw new DocSigningError('aborted', 'The request was aborted', { cause });
+        }
         throw tokenError(cause);
       }
       headers.Authorization = `Bearer ${token}`;
