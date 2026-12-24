@@ -1,6 +1,6 @@
 // copyright © 2026 bkey inc. all rights reserved.
 
-import { utf8Text } from './bytes.js';
+import { asBytes, utf8Text } from './bytes.js';
 import { readAttachment } from './pdf.js';
 
 /** The name BKey attaches its proof under in every signed PDF. */
@@ -66,8 +66,8 @@ export async function extractProof(
   pdf: Uint8Array | ArrayBuffer,
   options: ExtractOptions = {},
 ): Promise<ExtractResult> {
-  const bytes = pdf instanceof ArrayBuffer ? new Uint8Array(pdf) : pdf;
-  if (!(bytes instanceof Uint8Array)) {
+  const bytes = asBytes(pdf);
+  if (!bytes) {
     return fail('invalid', 'input_not_bytes', 'the input is not a Uint8Array or an ArrayBuffer');
   }
   const maxPdfBytes = options.maxPdfBytes ?? DEFAULT_MAX_PDF_BYTES;

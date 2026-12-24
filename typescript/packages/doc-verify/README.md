@@ -177,7 +177,13 @@ a cross-reference stream for one revision is `pdf_unsupported`.
 The text a signer signed is checked the same way: line for line against the
 text the server writes, eleven lines in order. A text with those lines
 somewhere inside it, signed for another purpose, is `request_mismatch`. Two
-signer entries holding the same signature are `signer_duplicate`.
+signer entries holding the same signature are `signer_duplicate`. A signature
+must be spelled exactly as the server writes it (standard base64, padded): one
+spelled another way is `bad_signature`, so the same signature cannot be shown
+twice looking different.
+
+If this package itself fails, the answer is `unverifiable` (`internal_error`):
+its own failure is never a finding about the document.
 
 The command-line tool replaces every control and formatting character in what
 it prints (names, answers, DIDs, the file name) with `?`, and writes them as

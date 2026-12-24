@@ -16,7 +16,7 @@
  */
 
 import { checkGuestAttestation } from './attestation.js';
-import { base64Bytes, sha256Hex, utf8Bytes } from './bytes.js';
+import { asBytes, base64Bytes, base64Text, sha256Hex, toHex, utf8Bytes } from './bytes.js';
 import { canonicalSha256Hex } from './canonical.js';
 import { extractProof } from './extract.js';
 import { FIELD_TYPES, fieldValuesHash, type FieldType, type HashedField } from './fields.js';
@@ -89,6 +89,7 @@ interface SignedText {
 const SIGNED_TEXT_FIRST = ' requests your signature:';
 const SIGNED_TEXT_LABELS = ['Transaction', 'Requester', 'Challenge', 'Payload Hash', 'Issued At', 'Expiration Time'] as const;
 const HEX_32_BYTES = /^[0-9a-f]{64}$/;
+const LONE_SURROGATE = /\p{Cs}/u;
 const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
 
 /**
@@ -116,6 +117,9 @@ const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
  * from reading as a document signature. Null for any other text.
  */
 export function parseSignedText(message: string): SignedText | null {
+  // Half a surrogate pair is not text: encoded to bytes it becomes U+FFFD,
+  // so two different strings would be the same signed bytes.
+  if (LONE_SURROGATE.test(message)) return null;
   const lines = message.split('\n');
   if (lines.length !== 11 || lines[2] !== '' || lines[4] !== '') return null;
   if (!lines[0]!.endsWith(SIGNED_TEXT_FIRST)) return null;
@@ -131,7 +135,9 @@ export function parseSignedText(message: string): SignedText | null {
   // the first line and nothing on the Requester line.
   if (requesterAgain !== requester && !(requesterAgain === '' && requester === 'Unknown')) return null;
   if (!HEX_32_BYTES.test(challenge) || !HEX_32_BYTES.test(payloadHash)) return null;
-  if (![issuedAt, expiresAt].every((time) => time === '' || ISO_TIME.test(time))) return null;
+  // The server would write a time it does not have as nothing. A signing
+  // request always has both, so a text without one is not one.
+  if (!ISO_TIME.test(issuedAt) || !ISO_TIME.test(expiresAt)) return null;
   return { requester, did: lines[1]!, display: lines[3]!, transaction, challenge, payloadHash, issuedAt, expiresAt };
 }
 
@@ -364,7 +370,16 @@ function checkDeviceKeySigner(
     );
   }
   const signature = base64Bytes(signatureValue);
-  if (!signature || !verifyTextSignature(utf8Bytes(signedMessage), signature, publicKeyMultibase)) {
+  // One signature has one spelling: the one the server writes. Otherwise the
+  // same bytes could be shown as two entries that look different.
+  if (!signature || base64Text(signature) !== signatureValue) {
+    return fail(
+      'invalid',
+      'bad_signature',
+      'The signature is not written as the server writes one (standard base64, padded).',
+    );
+  }
+  if (!verifyTextSignature(utf8Bytes(signedMessage), signature, publicKeyMultibase)) {
     return fail(
       'invalid',
       'bad_signature',
@@ -516,8 +531,18 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     // One act of signing is one signer. An entry copied under another
     // signerId would otherwise count the same signature twice: nothing in
     // a request without fields names the signerId.
-    for (const once of [entry.signedMessage, entry.signatureValue, entry.attestationJws]) {
-      if (typeof once !== 'string') continue;
+    // Compared as the bytes that are verified, not as the text in the
+    // proof: one signature can be spelled more than one way.
+    const { signedMessage, signatureValue, attestationJws } = entry;
+    const signatureBytes = typeof signatureValue === 'string' ? base64Bytes(signatureValue) : null;
+    const acts = [
+      typeof signedMessage === 'string' ? `text:${sha256Hex(utf8Bytes(signedMessage))}` : null,
+      // The first 64 bytes: a 65th is ignored when a signature is checked.
+      signatureBytes && signatureBytes.length > 0 ? `signature:${toHex(signatureBytes.subarray(0, 64))}` : null,
+      typeof attestationJws === 'string' ? `record:${attestationJws}` : null,
+    ];
+    for (const once of acts) {
+      if (once === null) continue;
       if (signed.has(once)) {
         return failed('invalid', 'signer_duplicate', 'Two signer entries in the proof hold the same signature.');
       }
@@ -560,8 +585,8 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
       text: 'That this PDF shows the document the signers signed. Supply the original (the file sent out for signature) to check its hash against the proof.',
     });
   } else {
-    const original = options.original instanceof ArrayBuffer ? new Uint8Array(options.original) : options.original;
-    const matches = original instanceof Uint8Array && sha256Hex(original) === documentHash;
+    const original = asBytes(options.original);
+    const matches = original !== null && sha256Hex(original) === documentHash;
     document = matches
       ? valid
       : finding('invalid', 'document_hash_mismatch', 'The original supplied is not the document the proof names: its SHA-256 differs.');
@@ -657,8 +682,9 @@ export async function verifyPdf(
   try {
     return await verifyProof(extracted.proof, options);
   } catch {
-    // Not reachable by any proof known to the tests. If one gets here, it is
-    // not a proof this package can vouch for, and the caller is not thrown at.
-    return failed('invalid', 'proof_malformed', 'The proof could not be checked.');
+    // Not reachable by any proof known to the tests. A failure of this
+    // code is not a finding about the proof: nothing was checked, and the
+    // caller is not thrown at.
+    return failed('unverifiable', 'internal_error', 'This package failed while checking the proof. That says nothing about the proof.');
   }
 }
