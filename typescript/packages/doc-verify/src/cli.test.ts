@@ -195,6 +195,11 @@ describe('formatResult', () => {
       // lone surrogates aside, the JSON still holds the same text
       expect(JSON.parse(line).v, hex).toBe(`a${char}b`);
     }
+    // Indented JSON keeps its own line breaks and still parses.
+    const indented = jsonLine({ a: 'x\ny\u202e', b: [1] }, 2);
+    expect(indented.split('\n')).toHaveLength(6);
+    expect(indented).not.toMatch(/\p{Cf}/u);
+    expect(JSON.parse(indented)).toEqual({ a: 'x\ny\u202e', b: [1] });
     expect(printable('Zo\u00eb \u2713 \u4e2d\u6587 \ud83d\ude00')).toBe('Zo\u00eb \u2713 \u4e2d\u6587 \ud83d\ude00');
 
     // In a detail sentence too: a DID from the proof is quoted in it.
