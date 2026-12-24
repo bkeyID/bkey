@@ -112,13 +112,6 @@ export function publicApiUrl(sources: {
   return url.replace(/\/$/, '');
 }
 
-const PDF_MAGIC = Buffer.from('%PDF-');
-
-/** True when the bytes start with the PDF header. Stricter than `isPdf`. */
-export function startsWithPdfHeader(bytes: Uint8Array): boolean {
-  return Buffer.from(bytes.subarray(0, PDF_MAGIC.length)).equals(PDF_MAGIC);
-}
-
 function signerLabel(s: {
   signerName?: string | null;
   signerEmail?: string | null;
