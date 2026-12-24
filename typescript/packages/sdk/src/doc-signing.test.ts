@@ -892,7 +892,8 @@ describe('docSigning signer groups', () => {
       signers: { group?: string; stepOrder?: number }[];
     };
     expect(body.groups).toEqual(groups);
-    expect(body.signers.map((s) => s.stepOrder)).toEqual([1, 2, 2, 4, 2, 9, 9]);
+    // The group is one turn, where its first member stands: "between" is the third, not the fourth.
+    expect(body.signers.map((s) => s.stepOrder)).toEqual([1, 2, 2, 3, 2, 9, 9]);
     expect(body.signers.map((s) => s.group)).toEqual([
       undefined,
       'board',
@@ -902,6 +903,42 @@ describe('docSigning signer groups', () => {
       'other',
       'other',
     ]);
+  });
+
+  it('numbers the steps of a sequential envelope 1..n with none left empty, wherever its groups stand', async () => {
+    const m = (email: string, group?: string) => (group ? { signerEmail: email, group } : email);
+    const lists: Record<string, { signers: (string | { signerEmail: string; group: string })[]; steps: number[] }> = {
+      // The server moves from step 1 to step 2: a list sent as 1, 1, 3 would ask nobody there.
+      'a group first': { signers: [m('a@x.com', 'g'), m('b@x.com', 'g'), 'c@x.com'], steps: [1, 1, 2] },
+      'a group last': { signers: ['a@x.com', m('b@x.com', 'g'), m('c@x.com', 'g')], steps: [1, 2, 2] },
+      'two groups': {
+        signers: [m('a@x.com', 'g'), m('b@x.com', 'g'), m('c@x.com', 'h'), m('d@x.com', 'h'), 'e@x.com'],
+        steps: [1, 1, 2, 2, 3],
+      },
+      'members apart': {
+        signers: [m('a@x.com', 'g'), 'b@x.com', m('c@x.com', 'h'), m('d@x.com', 'g'), 'e@x.com', m('f@x.com', 'h')],
+        steps: [1, 2, 3, 1, 4, 3],
+      },
+      'no group': { signers: ['a@x.com', 'b@x.com', 'c@x.com'], steps: [1, 2, 3] },
+    };
+    for (const [what, { signers, steps }] of Object.entries(lists)) {
+      const mock = stubFetch(json({ id: 'doc-1', pageCount: 1 }), json(envelope('draft')), json(envelope('active')));
+      await client().docSigning.sendForSignature({
+        file: new Uint8Array([1]),
+        filename: 'a.pdf',
+        signingOrder: 'sequential',
+        groups: [
+          { key: 'g', name: 'G', threshold: 1 },
+          { key: 'h', name: 'H', threshold: 1 },
+        ],
+        signers,
+      });
+      const sent = (calls(mock)[1].body as { signers: { stepOrder: number }[] }).signers.map((s) => s.stepOrder);
+      expect([what, sent]).toEqual([what, steps]);
+      // Every step from 1 to the last is held by somebody.
+      const held = [...new Set(sent)].sort((a, b) => a - b);
+      expect([what, held]).toEqual([what, Array.from({ length: held.length }, (_, i) => i + 1)]);
+    }
   });
 
   it('sendForSignature sends no groups member for an envelope without one', async () => {

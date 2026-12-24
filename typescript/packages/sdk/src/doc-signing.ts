@@ -325,11 +325,19 @@ function hasPlacements(signer: SignerShorthand): boolean {
 
 /**
  * In a sequential envelope, a signer given without a `stepOrder` signs in list
- * order (index + 1). Left out, the server gives every such signer step 1, and
- * they would all be asked at once.
+ * order. Left out, the server gives every such signer step 1, and they would
+ * all be asked at once.
  *
  * The members of a signer group are asked together and must share one step:
  * a member without a `stepOrder` gets the step of the group's first member.
+ *
+ * Steps are counted by turn, not by position in the list: a signer in no
+ * group is one turn, and a group is one turn however many members it has,
+ * taken where its first member stands. So the steps given here run 1, 2, 3
+ * with none left empty. The server moves from a finished step to the next
+ * number and asks whoever holds it: a number nobody holds would leave the
+ * envelope waiting until it expires. With no group this is the position in
+ * the list, as it always was.
  */
 function normalizeSigners(
   signers: SignerShorthand[],
@@ -337,6 +345,7 @@ function normalizeSigners(
   signingOrder?: SigningOrder,
 ): SignerInput[] {
   const groupStep = new Map<string, number>();
+  let turns = 0;
   return signers.map((signer, index) => {
     const base =
       typeof signer === 'string'
@@ -349,8 +358,11 @@ function normalizeSigners(
         ? base.placements
         : [defaultPlacement(index, pageCount)];
     const group = 'group' in base ? base.group : undefined;
-    const step = base.stepOrder ?? (group !== undefined ? groupStep.get(group) : undefined) ?? index + 1;
-    if (group !== undefined && !groupStep.has(group)) groupStep.set(group, step);
+    const known = group !== undefined ? groupStep.get(group) : undefined;
+    // A later member of a group already seen takes no turn of their own.
+    if (known === undefined) turns += 1;
+    const step = base.stepOrder ?? known ?? turns;
+    if (group !== undefined && known === undefined) groupStep.set(group, step);
     const ordered =
       signingOrder === 'sequential' && base.stepOrder === undefined ? { stepOrder: step } : {};
     return { ...base, ...ordered, placements };
