@@ -328,3 +328,97 @@ A pass here means BKey says so. It is not a signature of the signer's.
 - That everyone asked to sign did: the proof lists those who signed.
 - When a signature was made: `signedAt` and `created` are not signed.
 - Whether a key was later replaced or revoked, for a DID named after its key.
+
+## 10. Signer groups ("any M of these N")
+
+Written from `bkey-id-backend` pull request 1154 at commit `2ed077bf`
+(`docs/specs/doc-signing-quorum-v1.md`, with 1149, 1151, 1157 and 1153 under
+it), not yet on that repository's default branch when this was written.
+
+An envelope can name a group of its signers and a threshold. The document
+completes when every signer in no group has signed and every group has
+reached its threshold. The proof of such a document has one more top-level
+member; the version stays 2 (or 3 with field values):
+
+```json
+"groups": [
+  {
+    "groupId": "<the group's id>",
+    "name": "Board",
+    "threshold": 2,
+    "size": 3,
+    "met": true,
+    "signed": ["<signerId>", "<signerId>"],
+    "notSigned": [{ "signerId": "<row id>", "name": "Cy", "outcome": "not_needed" }]
+  }
+]
+```
+
+`signed` names entries of `signers` by `signerId`. `outcome` is `not_needed`
+(the group closed before they answered), `declined` or `did_not_sign`. Nobody
+in `notSigned` has an entry in `signers` or `signatures`. A document with no
+group has no `groups` member.
+
+The request of a member who signs with their own key carries, in `payload`:
+
+```json
+"quorum": { "groupId": "<the group's id>", "groupName": "Board", "threshold": 2, "size": 3 }
+```
+
+The signed text names the payload by hash (section 3), so each such signature
+is over the rule it was given under. `groups` itself is signed by nobody.
+
+A checker must:
+
+1. Refuse `groups` that is not a non-empty list of objects each holding a
+   non-empty string `groupId`, a string `name`, integers `threshold` and
+   `size` with 1 ≤ `threshold` ≤ `size`, a boolean `met`, a list of strings
+   `signed`, and a list `notSigned` of `{ signerId, name, outcome }` (`name` a
+   string or `null`).
+2. Refuse a proof in which two groups share a `groupId`; one `signerId` is in
+   two groups, twice in one, or in both `signed` and `notSigned`; `signed`
+   names an id that is not in `signers`; `notSigned` names an id that is in
+   `signers`; or a group lists more members (`signed` plus `notSigned`) than
+   its `size`.
+3. Not pass a group object, or a `notSigned` entry, with a member it does not
+   know, or an `outcome` it does not know: such a member may change what the
+   group means. Report it as unknown, never as a pass.
+4. For each signer with a key (section 3), compare `payload.quorum` with the
+   group whose `signed` lists that signer: `groupId`, `groupName` (with the
+   group's `name`), `threshold` and `size` must be equal. A signer whose
+   payload has `quorum` and whom no group lists, a listed signer whose payload
+   has none, and any `quorum` in a proof with no `groups`, all fail. The last
+   is what stops `groups` being cut out to pass a threshold document off as
+   one that listed everyone.
+5. Count, for each group, the `signed` ids whose entry in `signers` passes
+   every check, this one included. The group is met only when that count is at
+   least `threshold`. Do not read `met` for this. A proof whose `met` is
+   `false` is refused whatever the count: the server never completes a
+   document with a group that fell short.
+6. Report `notSigned` as people who did not sign, with the outcome, never
+   among the signers.
+
+More signatures than the threshold are valid and are counted: a phone can
+commit a signature just before the group closes. A signature that is present
+and fails makes the proof fail as before, even when the threshold is met
+without it.
+
+The server's rules 2 to 5 are in the quorum specification's "What the
+standalone verifier must learn". Comparing `groupName`, refusing `met: false`,
+refusing more members than `size`, and rule 3 go beyond it;
+`@bkey/doc-verify` does all of them.
+
+What the file cannot show:
+
+- Who the members in `notSigned` were, and why they did not sign. No
+  signature covers them.
+- That a member who signed from an email link (section 8) signed under the
+  group's rule. BKey's record of such a signing does not name the group, its
+  threshold or its size. A group whose counted members all signed that way
+  has a threshold and size that are the proof's word alone.
+- Which signers in no group were required. That is unchanged (section 9).
+
+Test values:
+[`doc-signing-quorum-proof-groups.json`](../typescript/packages/doc-verify/test/fixtures/doc-signing-quorum-proof-groups.json),
+the people, the `groups` member and the summary lines of the server's own
+tests.

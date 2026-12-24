@@ -74,6 +74,8 @@ export interface SignerSpec {
   fields?: TestField[];
   salt?: string;
   fieldValuesHash?: string;
+  /** A member of a signer group: what their request says of the group (`quorumOf` in the server's quorum.ts). */
+  quorum?: Record<string, unknown>;
 }
 
 export type Entry = Record<string, unknown> & {
@@ -97,6 +99,7 @@ export function signerEntry(spec: SignerSpec): Entry {
     signerName: 'Anna',
     senderName: 'Owner',
     filename: 'lease.pdf',
+    ...(spec.quorum ? { quorum: spec.quorum } : {}),
     placements: [{ pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.08, type: 'signature' }],
     ...(fields
       ? {
