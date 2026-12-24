@@ -119,13 +119,17 @@ All of these must hold. The server's rule is `checkProofSigner` in
 4. `payload.signingRequestBundleId` equals the proof's
    `signingRequestBundleId`, and `payload.documentHash` equals the proof's
    `documentHash`.
-5. `signatureValue`, base64-decoded, verifies over the UTF-8 bytes of
-   `signedMessage` with the key (section 5).
+5. `signatureValue` is written exactly as the server writes it (standard
+   base64, padded: section 5) and, decoded, verifies over the UTF-8 bytes of
+   `signedMessage` with the key.
 6. The field values hold (section 7).
-7. No other signer entry in the proof has the same `signedMessage` or the same
-   `signatureValue` (for an email-link signer, the same `attestationJws`).
-   Nothing in a request without fields names the `signerId`, so an entry
-   copied under another `signerId` would count one signature as two signers.
+7. No other signer entry in the proof has the same signed text or the same
+   signature (for an email-link signer, the same `attestationJws`). Nothing
+   in a request without fields names the `signerId`, so an entry copied under
+   another `signerId` would count one signature as two signers. Compare the
+   bytes that are verified, not the strings in the proof: the UTF-8 bytes of
+   `signedMessage` and the decoded bytes of `signatureValue`. More than one
+   string can give the same bytes.
 
 ### 3.1 The signed text
 
@@ -149,8 +153,13 @@ The server builds it like this (`src/modules/signing/message.ts`). Split on
 (The numbers are not part of the text.) The server replaces every `\n` in the
 requester's name and the display text with a space, so neither can hold a line
 of its own. With no requester name, line 0 says `Unknown` and line 6 is
-`Requester:` followed by one space; otherwise the two names are the same. A
-time the server does not have is written empty.
+`Requester:` followed by one space; otherwise the two names are the same. The
+server would write a time it does not have as nothing; a signing request
+always has both, so refuse a text with either time empty.
+
+Refuse a `signedMessage` that holds half a surrogate pair. It is not text, and
+encoded to UTF-8 it becomes U+FFFD: a string with one and a string with a real
+U+FFFD are the same signed bytes.
 
 **Check the text by position, not by looking for lines.** The server's own
 `checkProofSigner` accepts any text whose second line is the DID and which has
@@ -201,13 +210,16 @@ two-byte multicodec prefix and the key:
 | `ed 01` | Ed25519, 32 bytes | 64 bytes over the message, verified strictly as RFC 8032 says (the server does not use the looser ZIP-215 rule) |
 | `e7 01` | secp256k1, 33 bytes compressed | ECDSA over SHA-256 of the message, 64 bytes `r \|\| s`; a 65th byte is ignored; high `s` is accepted |
 
-`ec 01` is an X25519 key and never signs. The server decodes `signatureValue`
-with Node's `Buffer.from(text, 'base64')`: the standard and the URL-safe
-alphabet are both read, decoding stops at the first `=`, and every other
-character up to U+00FF is skipped. Decode it the same way, so the same stored
-text gives the same bytes; bytes that are not the signature do not verify.
-Refuse a `signatureValue` with a character above U+00FF: Node reads such text
-differently from one build to the next, and the server never writes one.
+`ec 01` is an X25519 key and never signs.
+
+The server writes `signatureValue` with Node's `toString('base64')`: the
+standard alphabet (`+` and `/`), padded with `=`, no white space, and zero in
+the bits the last character does not use. Require exactly that spelling:
+decode, encode again, and compare with the string. The server's own reader
+(`Buffer.from(text, 'base64')`) is looser: it also takes the URL-safe
+alphabet, skips padding and any character outside the alphabet, and stops at
+the first `=`. Under that rule one signature has many spellings, and a copy
+of an entry spelled another way would not look like a copy.
 
 ## 6. Canonical JSON
 
