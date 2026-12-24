@@ -18,7 +18,8 @@ Options:
   --original <pdf>  The document as it was before signing. Needed for "valid":
                     the signers signed that file's SHA-256.
   --online          Look up DIDs that are not named after their key, and fetch
-                    BKey's public keys for email-link signers, over HTTPS.
+                    BKey's public keys for signers who hold no key (an email
+                    link, or a link from the sender), over HTTPS.
   --api-url <url>   With --online: the BKey API to ask (default ${BKEY_API_URL}).
   --json            Print one JSON object instead of text.
   -h, --help        Show this help.
@@ -130,10 +131,10 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
     try {
       options.serverKeys = await fetchBkeyServerKeys(network);
     } catch (err) {
-      // Only email-link signers need these. Without them they read as
+      // Only signers with no key of their own need these. Without them they read as
       // unverifiable, which is the truth; why there are none is said below.
       const why = err instanceof Error ? err.message.slice(0, 200) : 'unknown error';
-      keysFailure = `BKey's public keys could not be fetched from ${network.bkeyApiUrl ?? BKEY_API_URL} (${why}), so no email-link signer could be checked. This says nothing about the document.`;
+      keysFailure = `BKey's public keys could not be fetched from ${network.bkeyApiUrl ?? BKEY_API_URL} (${why}), so no signer who signed from a link, and so holds no key, could be checked. This says nothing about the document.`;
     }
   }
 
