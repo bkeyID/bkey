@@ -132,6 +132,22 @@ const result = await bkey.getAccessRequestStatus(access.id);
 
 See the [encryption guide](/guides/encryption) for the exact ciphertext flow.
 
+## Document signing
+
+Send a PDF for signature and follow it to completion. Each signer approves on their own phone; the SDK never signs.
+
+```typescript
+const { envelope } = await bkey.docSigning.sendForSignature({
+  file: await readFile('nda.pdf'),
+  filename: 'nda.pdf',
+  signers: ['alex@example.com'],
+});
+const done = await bkey.docSigning.waitForCompletion(envelope.id);
+const { verified } = await bkey.docSigning.verify(done.id); // public, no credentials
+```
+
+`bkey.docSigning` also has `uploadDocument`, `createEnvelope`, `send`, `get`, `list`, `void`, `auditTrail` and `downloadUrl`. See the [document signing guide](/guides/document-signing) for the lifecycle, errors, limits and verification.
+
 ## x402 payments
 
 See the [x402 guide](/guides/x402-payments) for the full `authorizeX402Payment` flow.

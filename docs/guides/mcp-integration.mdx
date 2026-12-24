@@ -75,6 +75,8 @@ Add it to Claude Desktop (`~/Library/Application Support/Claude/claude_desktop_c
 
 Ask the agent to deploy something. Your phone buzzes. Approve on device. The tool runs.
 
+The same server also exposes document-signing tools — `send_document_for_signature`, `get_signature_request`, `list_signature_requests`, `void_signature_request`. The agent can ask people to sign a PDF but never signs; sending and voiding go through the same approval gate. See [Document signing](/guides/document-signing).
+
 ## The minimal pattern
 
 Inside `src/index.ts`, the gate is three calls:

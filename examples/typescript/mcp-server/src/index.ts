@@ -7,6 +7,10 @@
  * pushes a biometric approval prompt to the user's phone via BKey CIBA,
  * and only runs the deploy after the returned token verifies.
  *
+ * Also exposes document-signing tools (see ./doc-signing.ts): send a PDF for
+ * signature, read a request, list requests, void one. The agent never signs;
+ * sending and voiding go through the same approval gate.
+ *
  * Wire this into Claude Desktop, Claude Code, Cursor, or any MCP-compatible
  * agent by pointing them at the built `dist/index.js` (see README).
  */
@@ -16,6 +20,12 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { BKey } from '@bkey/sdk';
 import { verifyToken, BKeyAuthError } from '@bkey/node';
 import { z } from 'zod';
+import {
+  registerDocSigningTools,
+  type Approval,
+  type ApprovalRequest,
+  type DocSigningApi,
+} from './doc-signing.js';
 
 // ── Config from env ──────────────────────────────────────────────────
 
@@ -178,6 +188,69 @@ server.registerTool(
     };
   },
 );
+
+// ── Document signing ─────────────────────────────────────────────────
+
+// Sending a document and voiding a request reach other people, so both ask
+// the operator first. Set BKEY_DOCSIGN_APPROVAL=off to let the agent send
+// without asking.
+const DOCSIGN_APPROVAL = (process.env.BKEY_DOCSIGN_APPROVAL ?? 'on').toLowerCase() !== 'off';
+const DOCSIGN_APPROVAL_SCOPE = process.env.BKEY_DOCSIGN_APPROVAL_SCOPE ?? 'approve:action';
+
+async function approveOnPhone(request: ApprovalRequest): Promise<Approval> {
+  let approval;
+  try {
+    approval = await bkey.approve(request.message, {
+      scope: DOCSIGN_APPROVAL_SCOPE,
+      // The details carry what the message abbreviates: the file's full
+      // SHA-256 and size, and the complete recipient list.
+      actionDetails: {
+        type: 'doc_signing',
+        description: request.message,
+        resource: request.resource,
+        ...(request.recipient ? { recipient: request.recipient } : {}),
+      },
+      expirySeconds: 300,
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err);
+    return { approved: false, text: `Approval request failed: ${message}` };
+  }
+  if (!approval.approved) {
+    return { approved: false, text: 'Denied by operator on device. Nothing was sent.' };
+  }
+  try {
+    const claims = await verifyToken(approval.accessToken, {
+      issuer: BKEY_ISSUER,
+      scope: DOCSIGN_APPROVAL_SCOPE,
+    });
+    return { approved: true, approver: claims.sub };
+  } catch (err) {
+    if (err instanceof BKeyAuthError) {
+      return {
+        approved: false,
+        text: `Approval token rejected (${err.code}): ${err.message}. Nothing was sent.`,
+      };
+    }
+    throw err;
+  }
+}
+
+// `bkey.docSigning` arrives with @bkey/sdk 0.3.0. With an older SDK the
+// deploy gate above still works and these tools are simply not offered.
+const docSigning = (bkey as unknown as { docSigning?: DocSigningApi }).docSigning;
+if (docSigning) {
+  registerDocSigningTools(server, {
+    docSigning,
+    approve: DOCSIGN_APPROVAL ? approveOnPhone : undefined,
+    allowedDir: process.env.BKEY_DOCSIGN_DIR || undefined,
+  });
+} else {
+  console.error(
+    '[bkey-mcp] document-signing tools are off: they need @bkey/sdk 0.3.0 or later ' +
+      '(npm install @bkey/sdk@latest once it is released).',
+  );
+}
 
 // ── Connect stdio transport ──────────────────────────────────────────
 

@@ -1,0 +1,182 @@
+---
+title: Document Signing
+description: Send a PDF for signature from your code, the CLI, or an AI agent. Each signer approves on their own phone with biometrics; you get a signed, publicly verifiable result.
+---
+
+## What it does
+
+You upload a PDF and name the people who must sign it. BKey asks each of them on their phone. They read the document and approve with biometrics; the signature is made by a key that never leaves their device. When everyone has signed, BKey seals a signed copy and anyone holding the request id can check it.
+
+Your code never signs anything, and neither does an agent acting for you. It asks, waits, and reads the result.
+
+## Quick start
+
+### SDK
+
+```bash
+npm install @bkey/sdk
+```
+
+```typescript
+import { readFile } from 'node:fs/promises';
+import { BKey } from '@bkey/sdk';
+
+const bkey = new BKey({
+  apiUrl: 'https://api.bkey.id',
+  clientId: process.env.BKEY_CLIENT_ID,
+  clientSecret: process.env.BKEY_CLIENT_SECRET,
+});
+
+// Upload, create the request and send it — one call.
+const { envelope } = await bkey.docSigning.sendForSignature({
+  file: await readFile('nda.pdf'),
+  filename: 'nda.pdf',
+  title: 'Mutual NDA',
+  signers: ['alex@example.com', { signerDid: 'did:bkey:…', signerName: 'Sam Lee' }],
+  expiresInDays: 14,
+});
+
+// Signing waits on people. Poll, or come back later with envelope.id.
+const done = await bkey.docSigning.waitForCompletion(envelope.id, { timeoutMs: 10 * 60_000 });
+
+// Anyone can check the result; this call sends no credentials.
+const check = await bkey.docSigning.verify(done.id);
+console.log(check.verified);
+```
+
+Machine access uses an OAuth client with the `client_credentials` grant; see [Client credentials](/authentication/client-credentials). Requests are made as the client's owner, who becomes the sender the signers see.
+
+### CLI
+
+```bash
+npm install -g @bkey/cli
+bkey auth login
+
+bkey docsign send nda.pdf \
+  --signer "Alex Doe <alex@example.com>" \
+  --signer did:bkey:… \
+  --title "Mutual NDA" --expires-in-days 14
+
+bkey docsign status <id>
+bkey docsign verify <id>
+```
+
+Every command takes `--json` and exits non-zero on failure.
+
+| Command | What it does |
+|---------|--------------|
+| `bkey docsign send <file> --signer <email-or-did>…` | Upload and send. `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait [--timeout <s>]`, `--idempotency-key`. |
+| `bkey docsign status <id>` | The request and who has signed. |
+| `bkey docsign list [--status <s>] [--limit <n>]` | Your requests, newest first. |
+| `bkey docsign void <id> [--reason <text>]` | Cancel a request that is not completed. |
+| `bkey docsign audit <id>` | The audit trail, oldest first. |
+| `bkey docsign download <id> [-o file.pdf]` | The PDF as uploaded. |
+| `bkey docsign verify <id> [--file signed.pdf]` | Public check; needs no login. |
+
+### AI agents (MCP)
+
+The [example MCP server](https://github.com/bkeyID/bkey/tree/main/examples/typescript/mcp-server) exposes `send_document_for_signature`, `get_signature_request`, `list_signature_requests` and `void_signature_request`. Sending and voiding reach other people, so by default the server first asks the operator to approve on their phone — the same gate described in [MCP integration](/guides/mcp-integration). Set `BKEY_DOCSIGN_APPROVAL=off` to let the agent send without asking, and `BKEY_DOCSIGN_DIR` to limit which folder it may send PDFs from.
+
+## The lifecycle
+
+```
+draft ──send──▶ active ──all signed──▶ finalizing ──▶ completed
+  │               │
+  │               ├──▶ voided    (you cancelled it)
+  │               ├──▶ expired   (the deadline passed)
+  └──▶ voided     └──▶ failed    (the signed copy could not be sealed)
+```
+
+1. **Upload** (`uploadDocument`) stores the PDF and records its SHA-256.
+2. **Create** (`createEnvelope`) makes a draft: title, signers, and where each signer's mark goes. Nobody is told yet.
+3. **Send** (`send`) activates it. A signer with a BKey account gets a push on their phone; a signer named by email also gets an email. A signer named by email who has no account yet can sign once they have the app with that address verified.
+4. **Sign.** Each signer approves on their phone. A signer's status goes `pending` → `notified` → `signed` or `rejected`. With `signingOrder: 'sequential'`, the next step is asked only when the one before it has signed.
+5. **Complete.** BKey stamps the signatures into a signed copy, records its hash, and emails it to the owner and to signers named by email.
+
+`sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed.
+
+### Where signatures go
+
+A placement is a box on a page, as fractions of the page measured from its top-left corner:
+
+```typescript
+{ pageNumber: 2, x: 0.1, y: 0.8, width: 0.35, height: 0.07, type: 'signature' } // or 'initials', 'date'
+```
+
+Every signer needs at least one. `sendForSignature` and the CLI fill in a default box on the last page for a signer who has none, so a document can be sent without laying it out; pass `placements` to put the marks where they belong.
+
+### Retries
+
+Every POST carries an `X-Idempotency-Key`. The SDK generates one per call. To make your own retry safe, pass the same key again with the same input and the server replays its first answer instead of acting twice:
+
+```typescript
+await bkey.docSigning.sendForSignature(input, { idempotencyKey: `nda-${orderId}` });
+```
+
+### Errors
+
+A failed call rejects with a `DocSigningError`:
+
+```typescript
+import { DocSigningError } from '@bkey/sdk';
+
+try {
+  await bkey.docSigning.send(id);
+} catch (err) {
+  if (err instanceof DocSigningError && err.reason === 'not_draft') {
+    // already sent
+  }
+}
+```
+
+`code` is the API's error code (`invalid_argument`, `unauthenticated`, `permission_denied`, `not_found`, `already_exists`, `resource_exhausted`, `failed_precondition`, `unavailable`, `internal`) or, when no answer was read, `network`, `timeout` or `aborted`. `status` is the HTTP status. `reason` narrows it — `envelope_not_found`, `not_draft`, `already_completed`, `file_too_large`, `duplicate_signers` and so on — and `retryable` says whether repeating the call later can help.
+
+## Verifying a signed document
+
+Verification is public. Anyone with the request id can run it, with no account:
+
+```bash
+bkey docsign verify <id>
+curl https://api.bkey.id/v1/doc-signing/verify/<id>
+```
+
+The answer says `verified: true` only when the request completed, every signer signed, and every signature checks **now** against that signer's key. It also carries two fingerprints:
+
+- `documentHash` — SHA-256 of the PDF as uploaded. This is what each signer signed.
+- `sha256Hash` — SHA-256 of the signed copy BKey sealed.
+
+To check that a PDF you were handed is the one on record, compare its hash with those:
+
+```bash
+bkey docsign verify <id> --file signed.pdf
+```
+
+The command exits non-zero if a signature does not check or if the file matches neither fingerprint. You need the id: the API cannot find a request from a file's hash yet. The id is the last part of the verification link printed at the foot of each signed page and included in the completion email.
+
+A request that is not completed yet answers `not_found`.
+
+## Limits
+
+| Limit | Value |
+|-------|-------|
+| File type | PDF only |
+| Upload size | 20 MB per request, which is about 15 MB of PDF |
+| Pages | 500 |
+| Expiry | 1–365 days; 30 by default |
+| Title / description | 500 / 2000 characters |
+| List | Newest 100 at most per call; no cursor yet |
+| Public verify | 30 requests a minute per caller |
+| Idempotency key | 1–128 printable ASCII characters |
+| Reminders | Up to 3 per signer, sent automatically |
+
+## What is coming
+
+These are not available yet. Names are fixed so today's code keeps working when they arrive.
+
+- **Scopes.** `docsign:read`, `docsign:send` and `docsign:manage` on OAuth clients. Today any token of the owner can use these routes.
+- **Webhooks.** `envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, `envelope.voided`, `envelope.expired`. Payloads will carry ids and statuses only; you fetch the detail. Until then, poll with `waitForCompletion`.
+- **Templates and bulk send.**
+- **Fillable fields.**
+- **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
+- **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.
+- **Embedded signing** inside your own site. It will be off unless enabled for a client.

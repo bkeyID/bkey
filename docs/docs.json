@@ -42,6 +42,7 @@
               "guides/encryption",
               "guides/agent-checkout",
               "guides/vault-secrets",
+              "guides/document-signing",
               "guides/mcp-integration"
             ]
           },
