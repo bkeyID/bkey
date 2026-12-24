@@ -100,7 +100,10 @@ export interface SignedField {
   type: FieldType;
   label: string | null;
   value: FieldValue;
-  /** True when the server marked the page as not showing the whole value. */
+  /**
+   * True when the proof says the page does not show the whole value. Not
+   * signed: `value` is, and is always whole.
+   */
   truncated: boolean;
 }
 
@@ -120,7 +123,10 @@ export interface SignerResult extends Finding {
    * Null when it was not tied.
    */
   keyBinding: 'self_certifying' | 'resolved' | null;
-  /** The answers this signer signed, in reading order. Empty unless they checked out. */
+  /**
+   * The answers this signer signed, in reading order by the positions in the
+   * signed request. Empty unless they checked out.
+   */
   fields: SignedField[];
 }
 

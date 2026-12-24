@@ -130,9 +130,111 @@ describe('a tampered proof', () => {
     const swapped = await check([{ ...a, signatureValue: b.signatureValue }, { ...b, signatureValue: a.signatureValue }]);
     expect(brief(swapped)).toEqual(['invalid', 'bad_signature', ['invalid:bad_signature', 'invalid:bad_signature']]);
     // One good signer does not carry a bad one.
-    const mixed = await check([a, { ...b, signatureValue: a.signatureValue }]);
+    const mixed = await check([a, { ...b, signatureValue: ed25519Key().sign(b.signedMessage) }]);
     expect(brief(mixed)).toEqual(['invalid', 'bad_signature', ['valid:-', 'invalid:bad_signature']]);
     expect((await check([a, a])).reason).toBe('signer_duplicate');
+  });
+
+  it('never counts one signature as two signers', async () => {
+    const a = signerEntry({ documentHash, signerId: 'signer-a' });
+    // The same entry under a new signerId: every check on it alone passes.
+    const copy = { ...a, signerId: 'signer-b' };
+    expect(brief(await check([copy]))).toEqual(['valid', undefined, ['valid:-']]);
+    expect(brief(await check([a, copy]))).toEqual(['invalid', 'signer_duplicate', []]);
+    // The same signature bytes written another way are the same signed text.
+    expect(brief(await check([a, { ...copy, signatureValue: `${a.signatureValue} ` }]))).toEqual(['invalid', 'signer_duplicate', []]);
+    // The same signature beside another text is another entry, and a bad one.
+    const b = signerEntry({ documentHash, signerId: 'signer-b' });
+    expect(brief(await check([a, { ...b, signatureValue: a.signatureValue }]))).toEqual(['invalid', 'signer_duplicate', []]);
+    // Two people, or one person asked twice, sign two requests: two signers.
+    expect(brief(await check([a, b]))).toEqual(['valid', undefined, ['valid:-', 'valid:-']]);
+  });
+
+  describe('the signed text, line for line', () => {
+    const key = ed25519Key();
+    const genuine = signerEntry({ key, documentHash });
+    const lines = genuine.signedMessage.split('\n');
+    const hashLine = lines[8]!;
+    /** The same signer really signs `text`: only what the text says is in question. */
+    const signing = (text: string | string[]) => {
+      const signedMessage = typeof text === 'string' ? text : text.join('\n');
+      return { ...genuine, signedMessage, signatureValue: key.sign(signedMessage) };
+    };
+    const swap = (i: number, j: number) => lines.map((line, n) => (n === i ? lines[j]! : n === j ? lines[i]! : line));
+
+    it('is valid as the server writes it, with or without a requester name or fractions of a second', async () => {
+      expect(lines).toHaveLength(11);
+      expect(brief(await check([signing(lines)]))).toEqual(['valid', undefined, ['valid:-']]);
+      const unnamed = lines.map((line, n) => (n === 0 ? 'Unknown requests your signature:' : n === 6 ? 'Requester: ' : line));
+      expect(brief(await check([signing(unnamed)]))).toEqual(['valid', undefined, ['valid:-']]);
+      const whole = lines.map((line) => line.replace('.000Z', 'Z'));
+      expect(brief(await check([signing(whole)]))).toEqual(['valid', undefined, ['valid:-']]);
+      // Free text may say anything on its own line; it cannot make a line.
+      const chatty = lines.map((line, n) => (n === 3 ? 'Sign document: Transaction: login Payload Hash: none' : line));
+      expect(brief(await check([signing(chatty)]))).toEqual(['valid', undefined, ['valid:-']]);
+    });
+
+    it('is invalid for a login request whose free text spells out the document lines', async () => {
+      // What a signer could be led to sign elsewhere: a login, whose display
+      // text carries the two lines a looser check looks for.
+      const smuggled = [
+        'Shop requests your signature:',
+        genuine.signerDid,
+        '',
+        'Log in to Shop',
+        'Transaction: doc_signing',
+        hashLine,
+        '',
+        'Transaction: login',
+        'Requester: Shop',
+        lines[7]!,
+        `Payload Hash: ${'0'.repeat(64)}`,
+        lines[9]!,
+        lines[10]!,
+      ];
+      expect(brief(await check([signing(smuggled)]))).toEqual(['invalid', 'request_mismatch', ['invalid:request_mismatch']]);
+      // The same lines carried in the requester's name, before the DID line.
+      const named = [`Shop\nTransaction: doc_signing\n${hashLine} requests your signature:`, ...lines.slice(1, 5), 'Transaction: login', ...lines.slice(6)];
+      expect((await check([signing(named)])).reason).toBe('request_mismatch');
+      // A login request of the right shape is still a login request.
+      const login = lines.map((line, n) => (n === 5 ? 'Transaction: login' : line));
+      expect((await check([signing(login)])).reason).toBe('request_mismatch');
+    });
+
+    const refused: [string, string[]][] = [
+      ['a second Transaction line', [...lines.slice(0, 6), 'Transaction: doc_signing', ...lines.slice(6)]],
+      ['a second Payload Hash line, after', [...lines, hashLine]],
+      ['a second Payload Hash line, before', [...lines.slice(0, 8), `Payload Hash: ${'0'.repeat(64)}`, ...lines.slice(8)]],
+      ['the whole block twice', [...lines, ...lines.slice(5)]],
+      ['Transaction and Requester swapped', swap(5, 6)],
+      ['Challenge and Payload Hash swapped', swap(7, 8)],
+      ['Issued At and Expiration Time swapped', swap(9, 10)],
+      ['the DID after the display text', swap(1, 3)],
+      ['no Challenge line', lines.filter((_, n) => n !== 7)],
+      ['no Expiration Time line', lines.slice(0, 10)],
+      ['no blank line after the DID', lines.filter((_, n) => n !== 2)],
+      ['a line added at the end', [...lines, '']],
+      ['a line added at the start', ['', ...lines]],
+      ['a display text of two lines', [...lines.slice(0, 4), 'and more', ...lines.slice(4)]],
+      ['a first line that is not a request', lines.map((line, n) => (n === 0 ? 'Owner says hello' : line))],
+      ['two different requester names', lines.map((line, n) => (n === 6 ? 'Requester: Somebody else' : line))],
+      ['a challenge that is not 32 bytes of hex', lines.map((line, n) => (n === 7 ? 'Challenge: abc' : line))],
+      ['a payload hash in capitals', lines.map((line, n) => (n === 8 ? line.toUpperCase().replace('PAYLOAD HASH', 'Payload Hash') : line))],
+      ['a time that is not a time', lines.map((line, n) => (n === 9 ? 'Issued At: yesterday' : line))],
+      ['a label without its space', lines.map((line, n) => (n === 5 ? 'Transaction:doc_signing' : line))],
+      ['Windows line ends', lines.map((line, n) => (n < 10 ? `${line}\r` : line))],
+    ];
+    for (const [name, text] of refused) {
+      it(`is invalid with ${name}`, async () => {
+        // The signature itself is good: the signer's key over exactly this text.
+        expect(brief(await check([signing(text)]))).toEqual(['invalid', 'request_mismatch', ['invalid:request_mismatch']]);
+      });
+    }
+
+    it('is invalid when the one Payload Hash line names another request', async () => {
+      const other = lines.map((line, n) => (n === 8 ? `Payload Hash: ${'0'.repeat(64)}` : line));
+      expect(brief(await check([signing(other)]))).toEqual(['invalid', 'payload_mismatch', ['invalid:payload_mismatch']]);
+    });
   });
 
   it("is invalid when a signer's entry comes from another envelope", async () => {
@@ -192,7 +294,7 @@ describe("whose key it is", () => {
   it('does not call the resolver for a DID named after its key, or for a signature that fails', async () => {
     const resolveDid = vi.fn(async () => null);
     const good = signerEntry({ documentHash, signerId: 'good' });
-    const bad = { ...signerEntry({ key: ed25519Key(), did: victimDid, documentHash, signerId: 'bad' }), signatureValue: good.signatureValue };
+    const bad = { ...signerEntry({ key: ed25519Key(), did: victimDid, documentHash, signerId: 'bad' }), signatureValue: ed25519Key().sign('something else') };
     expect(brief(await check([good, bad], {}, { resolveDid }))).toEqual(['invalid', 'bad_signature', ['valid:-', 'invalid:bad_signature']]);
     expect(resolveDid).not.toHaveBeenCalled();
   });
@@ -246,6 +348,11 @@ describe('field values (proof version 3)', () => {
     const entry = signerEntry({ documentHash, signerId: input.signerId, salt: input.salt, fieldValuesHash: hash, fields });
     const result = await check([entry]);
     expect(result.signers[0]!.fields.map((f) => f.label)).toEqual(['Full name', 'Email', 'Title', 'Agree']);
+    // The positions in the entry are not signed: moving them moves nothing.
+    const moved = { ...entry, fields: (entry.fields as Record<string, unknown>[]).map((f, i) => ({ ...f, page: 9 - i, y: 0, x: 0 })) };
+    const again = await check([moved]);
+    expect(brief(again)).toEqual(['valid', undefined, ['valid:-']]);
+    expect(again.signers[0]!.fields.map((f) => f.label)).toEqual(['Full name', 'Email', 'Title', 'Agree']);
   });
 
   const tampered: [string, (e: Entry) => Record<string, unknown>][] = [
