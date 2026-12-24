@@ -5,6 +5,7 @@
 // it with pdf-lib exactly as the server attaches it, and signatures made by
 // node:crypto over the text a signer's phone signs.
 
+import { runInNewContext } from 'node:vm';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519Key, secp256k1Key } from '../test/keys.js';
 import { ENVELOPE_ID, proofOf, resign, sha256, signerEntry, type Entry } from '../test/proofs.js';
@@ -231,6 +232,53 @@ describe('a tampered proof', () => {
       });
     }
 
+    it('is invalid without an Issued At or an Expiration Time', async () => {
+      for (const n of [9, 10]) {
+        const empty = lines.map((line, i) => (i === n ? line.slice(0, line.indexOf(':') + 2) : line));
+        expect(brief(await check([signing(empty)])), String(n)).toEqual(['invalid', 'request_mismatch', ['invalid:request_mismatch']]);
+      }
+    });
+
+    it('is invalid when the text holds half a surrogate pair, alone or beside the real entry', async () => {
+      // U+FFFD is legal free text. Half a surrogate pair encodes to the same
+      // bytes, so the same signature verifies over a string that differs.
+      const real = signing(lines.map((line, n) => (n === 3 ? 'Sign document: Lease \ufffd' : line)));
+      expect(brief(await check([real]))).toEqual(['valid', undefined, ['valid:-']]);
+      for (const half of ['\ud800', '\udfff']) {
+        const twin = { ...real, signerId: 'signer-b', signedMessage: real.signedMessage.replace('\ufffd', half) };
+        expect(new TextEncoder().encode(twin.signedMessage)).toEqual(new TextEncoder().encode(real.signedMessage));
+        expect(brief(await check([twin]))).toEqual(['invalid', 'request_mismatch', ['invalid:request_mismatch']]);
+        expect(brief(await check([real, twin]))).toEqual(['invalid', 'signer_duplicate', []]);
+        expect(brief(await check([twin, real]))).toEqual(['invalid', 'signer_duplicate', []]);
+      }
+    });
+
+    it('is invalid when the signature is spelled any way but the server\'s, alone or beside the real entry', async () => {
+      const spelled = (value: string) => ({ ...genuine, signerId: 'signer-b', signatureValue: value });
+      const raw = Buffer.from(genuine.signatureValue, 'base64');
+      expect(genuine.signatureValue).toBe(raw.toString('base64'));
+      const variants = [
+        genuine.signatureValue.replace(/=+$/, ''),
+        raw.toString('base64url'),
+        `${genuine.signatureValue}\n`,
+        ` ${genuine.signatureValue}`,
+        genuine.signatureValue.replace(/=+$/, '*=='),
+        `${genuine.signatureValue}AAAA`,
+        // The same bytes with other unused trailing bits.
+        genuine.signatureValue.replace(/.==$/, (m) => `${m[0] === 'A' ? 'B' : String.fromCharCode(m.charCodeAt(0) + 1)}==`),
+      ];
+      expect(new Set(variants).size).toBe(variants.length);
+      for (const value of variants) {
+        expect(value).not.toBe(genuine.signatureValue);
+        expect(brief(await check([spelled(value)])), JSON.stringify(value)).toEqual(['invalid', 'bad_signature', ['invalid:bad_signature']]);
+        expect((await check([genuine, spelled(value)])).status, JSON.stringify(value)).toBe('invalid');
+        expect((await check([spelled(value), genuine])).status, JSON.stringify(value)).toBe('invalid');
+      }
+      // Re-spelled signature and re-spelled text together: still one signing.
+      const both = { ...spelled(variants[0]!), signedMessage: genuine.signedMessage };
+      expect(brief(await check([genuine, both]))).toEqual(['invalid', 'signer_duplicate', []]);
+    });
+
     it('is invalid when the one Payload Hash line names another request', async () => {
       const other = lines.map((line, n) => (n === 8 ? `Payload Hash: ${'0'.repeat(64)}` : line));
       expect(brief(await check([signing(other)]))).toEqual(['invalid', 'payload_mismatch', ['invalid:payload_mismatch']]);
@@ -447,5 +495,34 @@ describe('proofs and files this package cannot or must not pass', () => {
       expect(result.status, `input ${i}`).not.toBe('valid');
       expect(result.reason).toBeTypeOf('string');
     }
+  });
+});
+
+describe('what the caller hands in', () => {
+  it('takes bytes made in another realm, for the PDF and for the original', async () => {
+    const elsewhere = (bytes: Uint8Array): Uint8Array => {
+      const copy = runInNewContext(`new Uint8Array(${bytes.length})`) as Uint8Array;
+      copy.set(bytes);
+      return copy;
+    };
+    const pdf = await pdfWithProof(proofOf(documentHash, [signerEntry({ documentHash })]), { original });
+    expect(elsewhere(pdf) instanceof Uint8Array).toBe(false);
+    const result = await verifyPdf(elsewhere(pdf), { original: elsewhere(original) });
+    expect([result.status, result.reason]).toEqual(['valid', undefined]);
+    const buffers = await verifyPdf(elsewhere(pdf).buffer as ArrayBuffer, { original: elsewhere(original).buffer as ArrayBuffer });
+    expect(buffers.status).toBe('valid');
+    expect((await verifyPdf(pdf, { original: new DataView(original.buffer, original.byteOffset, original.byteLength) as unknown as Uint8Array })).status).toBe('valid');
+    expect((await verifyPdf(pdf, { original: [...original] as unknown as Uint8Array })).reason).toBe('document_hash_mismatch');
+  });
+
+  it('reports its own failure as unverifiable, never as a finding about the proof', async () => {
+    const pdf = await pdfWithProof(proofOf(documentHash, [signerEntry({ documentHash })]), { original });
+    const options = {
+      get original(): Uint8Array {
+        throw new Error('boom');
+      },
+    };
+    const result = await verifyPdf(pdf, options);
+    expect([result.status, result.reason]).toEqual(['unverifiable', 'internal_error']);
   });
 });
