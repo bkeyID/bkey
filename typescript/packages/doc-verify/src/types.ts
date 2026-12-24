@@ -55,6 +55,8 @@ export type ReasonCode =
   | 'server_key_required'
   /** None of the `serverKeys` given is the one BKey's record was signed with. */
   | 'server_key_not_found'
+  /** Keys with the record's key id were given, but none this runtime could check with. */
+  | 'server_key_unusable'
   /** Email-link signer: BKey's record is missing, or its signature does not verify. */
   | 'bad_attestation'
   /** Email-link signer: BKey's record names another envelope, signer or document. */
@@ -114,7 +116,10 @@ export interface SignedField {
   type: FieldType;
   label: string | null;
   value: FieldValue;
-  /** True when the server marked the page as not showing the whole value. */
+  /**
+   * True when the proof says the page does not show the whole value. Not
+   * signed: `value` is, and is always whole.
+   */
   truncated: boolean;
 }
 
@@ -139,7 +144,11 @@ export interface SignerResult extends Finding {
    * Null when it was not tied.
    */
   keyBinding: 'self_certifying' | 'resolved' | null;
-  /** The answers this signer signed, in reading order. Empty unless they checked out. */
+  /**
+   * The answers this signer signed. Empty unless they checked out. In reading
+   * order by the positions in the signed request; for an email-link signer,
+   * whose record names no positions, by field id.
+   */
   fields: SignedField[];
 }
 

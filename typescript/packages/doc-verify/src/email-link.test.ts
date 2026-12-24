@@ -111,9 +111,36 @@ describe('a signer who signed from an email link', () => {
     expect(await reasons(`${head}.${b64(record())}.`)).toBe('bad_attestation');
     expect(await reasons('not.a.jws')).toBe('bad_attestation');
     expect(await reasons(null)).toBe('bad_attestation');
+  });
+
+  it('tries every key with the record\'s key id, whichever comes first', async () => {
+    const entry = guest(jws(record()));
+    const sameId = serverKey('server-2026-12').jwk;
+    const notRsa = { kty: 'EC', kid: 'server-2026-12', crv: 'P-256', x: 'AA', y: 'AA' } as ServerKey;
+    for (const keys of [[sameId, server.jwk], [server.jwk, sameId], [notRsa, server.jwk], [notRsa, sameId, server.jwk]]) {
+      expect(brief(await check([entry], { serverKeys: keys }))).toEqual(['valid', undefined, ['valid:-']]);
+    }
+    // A key under that id that does not verify it, and none that does: invalid.
+    expect((await check([entry], { serverKeys: [notRsa, sameId] })).reason).toBe('bad_attestation');
+  });
+
+  it('is unverifiable, not invalid, when nothing could be checked with the keys given', async () => {
+    const entry = guest(jws(record()));
+    const unusable = async (keys: ServerKey[]) => brief(await check([entry], { serverKeys: keys }));
+    const expected = ['unverifiable', 'server_key_unusable', ['unverifiable:server_key_unusable']];
+    expect(await unusable([{ kty: 'EC', kid: 'server-2026-12' } as ServerKey])).toEqual(expected);
     // A key too short to trust, even when it did sign the record.
     const weak = serverKey('server-2026-12', 1024);
-    expect(await reasons(jws(record(), {}, weak.privateKey), [weak.jwk])).toBe('bad_attestation');
+    expect(brief(await check([guest(jws(record(), {}, weak.privateKey))], { serverKeys: [weak.jwk] }))).toEqual(expected);
+    // No WebCrypto, as on a page not served over HTTPS.
+    const real = globalThis.crypto;
+    vi.stubGlobal('crypto', { getRandomValues: real.getRandomValues.bind(real) });
+    try {
+      expect(await unusable([server.jwk])).toEqual(expected);
+    } finally {
+      vi.stubGlobal('crypto', real);
+    }
+    expect(await unusable([server.jwk])).toEqual(['valid', undefined, ['valid:-']]);
   });
 
   it('is invalid when the record is for another envelope, signer, document or address', async () => {

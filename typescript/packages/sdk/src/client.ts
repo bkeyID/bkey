@@ -19,6 +19,7 @@ import type {
   MppPollResponse,
 } from './types.js';
 import { POLL_INTERVAL_MS, DEFAULT_APPROVAL_TIMEOUT_MS } from './poll.js';
+import { DocSigningClient } from './doc-signing.js';
 
 /**
  * BKey SDK client.
@@ -42,6 +43,20 @@ import { POLL_INTERVAL_MS, DEFAULT_APPROVAL_TIMEOUT_MS } from './poll.js';
  * });
  * ```
  */
+/**
+ * The token endpoint answered, and refused. `status` is its HTTP status, so a
+ * caller can tell a rejected credential (4xx) from a server that is down (5xx).
+ */
+export class BKeyTokenError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'BKeyTokenError';
+    this.status = status;
+  }
+}
+
 export class BKey {
   private baseUrl: string;
   private config: BKeyConfig;
@@ -60,8 +75,18 @@ export class BKey {
    */
   reloadConfig?: () => BKeyConfig | null;
 
+  /**
+   * Document signing: send a PDF for signature and follow it to completion.
+   * See `DocSigningClient`.
+   */
+  readonly docSigning: DocSigningClient;
+
   constructor(config: BKeyConfig) {
     this.baseUrl = config.apiUrl.replace(/\/$/, '');
+    this.docSigning = new DocSigningClient({
+      baseUrl: this.baseUrl,
+      getToken: () => this.getValidToken(),
+    });
     this.config = config;
     this.accessToken = config.accessToken ?? null;
     this.tokenExpiresAt = config.tokenExpiresAt
@@ -113,7 +138,10 @@ export class BKey {
 
     const json = (await res.json()) as Record<string, unknown>;
     if (!res.ok) {
-      throw new Error(`Client credentials exchange failed: ${json.error_description ?? json.error ?? res.status}`);
+      throw new BKeyTokenError(
+        `Client credentials exchange failed: ${json.error_description ?? json.error ?? res.status}`,
+        res.status,
+      );
     }
 
     this.accessToken = json.access_token as string;
@@ -158,8 +186,14 @@ export class BKey {
     }
 
     if (!res.ok) {
-      this.accessToken = null;
-      throw new Error(`Token refresh failed: ${json.error_description ?? json.error ?? res.status}`);
+      // Only a refused credential (a 4xx other than 429) drops the token. On a
+      // 429 or 5xx the expired token is kept, so the next call tries the
+      // refresh again instead of failing with "No access token".
+      if (res.status < 500 && res.status !== 429) this.accessToken = null;
+      throw new BKeyTokenError(
+        `Token refresh failed: ${json.error_description ?? json.error ?? res.status}`,
+        res.status,
+      );
     }
 
     this.accessToken = json.access_token as string;

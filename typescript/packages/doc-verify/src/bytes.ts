@@ -29,25 +29,31 @@ export function sha256Hex(bytes: Uint8Array): string {
 }
 
 const BASE64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-const BASE64_VALUE = new Map<string, number>([...BASE64].map((c, i) => [c, i]));
-BASE64_VALUE.set('-', 62);
-BASE64_VALUE.set('_', 63);
+/** Value of each base64 character, by character code; -1 for the rest. */
+const BASE64_VALUE = new Int8Array(256).fill(-1);
+for (let i = 0; i < BASE64.length; i += 1) BASE64_VALUE[BASE64.charCodeAt(i)] = i;
+BASE64_VALUE[0x2d] = 62; // -
+BASE64_VALUE[0x5f] = 63; // _
 
 /**
- * Decode base64 the way the BKey server reads a stored signature (Node's
+ * Decode base64 exactly as the BKey server reads a stored signature (Node's
  * `Buffer.from(text, 'base64')`): the standard and the URL-safe alphabet are
- * both accepted, and white space and `=` padding are skipped. Any other
- * character makes the text not base64: null.
+ * both read, decoding stops at the first `=`, and every other character is
+ * skipped. Node goes by the low byte of each UTF-16 unit of the text, so
+ * this does too. The same text gives the same bytes here as there, so the
+ * two cannot disagree about a signature. Nothing is refused: bytes that are
+ * not the signature simply do not verify.
  */
-export function base64Bytes(text: string): Uint8Array | null {
+export function base64Bytes(text: string): Uint8Array {
   const out: number[] = [];
   let buffer = 0;
   let bits = 0;
-  for (const char of text) {
-    if (char === '=' || /\s/.test(char)) continue;
-    const value = BASE64_VALUE.get(char);
-    if (value === undefined) return null;
-    buffer = (buffer << 6) | value;
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i) & 0xff;
+    if (unit === 0x3d) break;
+    const value = BASE64_VALUE[unit]!;
+    if (value < 0) continue;
+    buffer = ((buffer << 6) | value) & 0xffff;
     bits += 6;
     if (bits >= 8) {
       bits -= 8;

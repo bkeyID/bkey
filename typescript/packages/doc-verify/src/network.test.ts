@@ -30,6 +30,9 @@ describe('didDocumentUrl', () => {
     expect(String(didDocumentUrl('did:web:example.com'))).toBe('https://example.com/.well-known/did.json');
     expect(String(didDocumentUrl('did:web:example.com:user:alice'))).toBe('https://example.com/user/alice/did.json');
     expect(String(didDocumentUrl('did:web:example.com%3A8443'))).toBe('https://example.com:8443/.well-known/did.json');
+    // The default port written out is the same host.
+    expect(String(didDocumentUrl('did:web:example.com%3A443'))).toBe('https://example.com/.well-known/did.json');
+    expect(String(didDocumentUrl('did:web:Example.com%3A443:user'))).toBe('https://example.com/user/did.json');
   });
 
   it('refuses a DID that would take the request somewhere else', () => {
@@ -40,6 +43,9 @@ describe('didDocumentUrl', () => {
       'did:web:example.com:a%2Fb',
       'did:web:user@example.com',
       'did:web:example.com%2Fpath',
+      // Hosts the URL parser would rewrite: not this resolver's to decide.
+      'did:web:example.com%3A443%3A443',
+      'did:web:b%C3%BCcher.example',
       'did:web:',
       'did:ion:abc',
       'not a did',
