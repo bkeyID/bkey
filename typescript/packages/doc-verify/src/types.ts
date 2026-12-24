@@ -25,6 +25,8 @@ export type ReasonCode =
   | 'field_type_unknown'
   /** More signers than this package reads in one proof. */
   | 'proof_limits_exceeded'
+  /** This package failed in a way it did not foresee. Says nothing about the proof. */
+  | 'internal_error'
   /** Two signer entries with one `signerId`. */
   | 'signer_duplicate'
   /** The original supplied does not hash to the proof's `documentHash`. */
