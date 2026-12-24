@@ -91,7 +91,8 @@ describe("the server's vector: 2 of 3 required, 2 signed, one not needed", () =>
     const groupsAt = lines.indexOf('Signer groups:');
     expect(signersAt).toBeGreaterThan(0);
     expect(groupsAt).toBeGreaterThan(signersAt);
-    expect(lines.slice(signersAt, groupsAt).join('\n')).not.toContain('Cy');
+    // As a word: a DID is random letters and may hold "Cy" inside it.
+    expect(lines.slice(signersAt, groupsAt).join('\n')).not.toMatch(/\bCy\b|signer-cy/);
     expect(lines[groupsAt + 1]).toBe(`  Board: 2 of 3 required; 2 signed (${ada.signerDid} and ${ben.signerDid}): valid`);
     expect(lines[groupsAt + 2]).toBe('     Did not sign, as the proof says: Cy (not needed)');
     expect(lines).toContain('     One of the signer group Board: any 2 of its 3 members had to sign.');
