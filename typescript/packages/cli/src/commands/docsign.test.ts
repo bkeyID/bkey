@@ -698,8 +698,9 @@ describe('bkey docsign download', () => {
     }
   });
 
-  it('refuses to write bytes that do not start with %PDF-', async () => {
-    for (const body of ['#!/bin/sh\nrm -rf ~', '<html>%PDF-</html>', '']) {
+  it('refuses to write bytes with no %PDF- in the first kilobyte', async () => {
+    const late = `<html>${' '.repeat(1024)}%PDF-</html>`;
+    for (const body of ['#!/bin/sh\nrm -rf ~', '<Error>AccessDenied</Error>', late, '']) {
       const h = harness();
       h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: 'nda.pdf', pageCount: 1 });
       h.fetchMock.mockResolvedValue(new Response(body));
@@ -708,6 +709,16 @@ describe('bkey docsign download', () => {
       expect(h.err[0]).toContain('not a PDF');
       expect(existsSync(target)).toBe(false);
     }
+  });
+
+  it('writes a PDF with a short preamble before %PDF-, as send accepts', async () => {
+    const h = harness();
+    h.api.downloadUrl.mockResolvedValue({ url: 'https://files.example/x', filename: 'nda.pdf', pageCount: 1 });
+    const withPreamble = Buffer.concat([Buffer.from('\uFEFF\r\n@PJL ENTER LANGUAGE=PDF\r\n'), PDF]);
+    h.fetchMock.mockResolvedValue(new Response(withPreamble));
+    const target = join(dir, 'out.pdf');
+    expect(await h.run('download', ID, '-o', target)).toBe(0);
+    expect(readFileSync(target).equals(withPreamble)).toBe(true);
   });
 
   it('exits 1 and writes nothing when the link fails', async () => {
