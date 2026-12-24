@@ -186,10 +186,10 @@ export class BKey {
     }
 
     if (!res.ok) {
-      // Only a refused credential (4xx) drops the token. On a 5xx the expired
-      // token is kept, so the next call tries the refresh again instead of
-      // failing with "No access token".
-      if (res.status < 500) this.accessToken = null;
+      // Only a refused credential (a 4xx other than 429) drops the token. On a
+      // 429 or 5xx the expired token is kept, so the next call tries the
+      // refresh again instead of failing with "No access token".
+      if (res.status < 500 && res.status !== 429) this.accessToken = null;
       throw new BKeyTokenError(
         `Token refresh failed: ${json.error_description ?? json.error ?? res.status}`,
         res.status,

@@ -625,10 +625,10 @@ describe('docSigning token failures', () => {
     expect(mock).toHaveBeenCalledTimes(4);
   });
 
-  it('waitForCompletion keeps waiting when a token refresh gets a 5xx', async () => {
+  it.each([503, 429])('waitForCompletion keeps waiting when a token refresh gets a %s', async (status) => {
     vi.useFakeTimers();
     const mock = stubFetch(
-      json({ error: 'server_error' }, 503), // refresh: endpoint down
+      json({ error: 'server_error' }, status), // refresh: endpoint down or busy
       json({ access_token: 'tok2', expires_in: 3600 }), // refresh again: fine
       json(envelope('completed')),
     );
