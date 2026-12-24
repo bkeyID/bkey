@@ -38,19 +38,29 @@ BASE64_VALUE[0x5f] = 63; // _
 /**
  * Decode base64 exactly as the BKey server reads a stored signature (Node's
  * `Buffer.from(text, 'base64')`): the standard and the URL-safe alphabet are
- * both read, decoding stops at the first `=`, and every other character is
- * skipped. Node goes by the low byte of each UTF-16 unit of the text, so
- * this does too. The same text gives the same bytes here as there, so the
- * two cannot disagree about a signature. Nothing is refused: bytes that are
- * not the signature simply do not verify.
+ * both read, decoding stops at the first `=`, and every other character up
+ * to U+00FF is skipped. The same text gives the same bytes here as there, so
+ * the two cannot disagree about a signature; bytes that are not the
+ * signature simply do not verify.
+ *
+ * A character above U+00FF makes the text not base64: null. Node itself
+ * reads such text differently from one build to the next (some skip the
+ * character, some go by its low byte), so there is no one answer to match,
+ * and the server never writes one.
  */
-export function base64Bytes(text: string): Uint8Array {
+export function base64Bytes(text: string): Uint8Array | null {
   const out: number[] = [];
   let buffer = 0;
   let bits = 0;
+  let ended = false;
   for (let i = 0; i < text.length; i += 1) {
-    const unit = text.charCodeAt(i) & 0xff;
-    if (unit === 0x3d) break;
+    const unit = text.charCodeAt(i);
+    if (unit > 0xff) return null;
+    if (ended) continue;
+    if (unit === 0x3d) {
+      ended = true;
+      continue;
+    }
     const value = BASE64_VALUE[unit]!;
     if (value < 0) continue;
     buffer = ((buffer << 6) | value) & 0xffff;
