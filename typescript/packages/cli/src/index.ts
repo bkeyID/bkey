@@ -10,6 +10,7 @@ import { checkoutCommand } from './commands/checkout.js';
 import { approveCommand } from './commands/approve.js';
 import { profilesCommand } from './commands/profiles.js';
 import { clientsCommand } from './commands/clients.js';
+import { docsignCommand } from './commands/docsign.js';
 import { BUILD_VERSION, BUILD_COMMIT, BUILD_DATE } from './lib/build-info.js';
 
 const program = new Command();
@@ -36,5 +37,6 @@ program.addCommand(proxyCommand);
 program.addCommand(wrapCommand);
 program.addCommand(checkoutCommand);
 program.addCommand(approveCommand);
+program.addCommand(docsignCommand);
 
 program.parse();

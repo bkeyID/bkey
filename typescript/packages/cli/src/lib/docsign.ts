@@ -1,0 +1,174 @@
+// copyright © 2025-2026 bkey inc. all rights reserved.
+
+import { createHash } from 'node:crypto';
+import type { AuditEvent, Envelope, SignerShorthand, VerificationResult } from '@bkey/sdk';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export function isUuid(value: string): boolean {
+  return UUID.test(value);
+}
+
+/**
+ * Parse one `--signer` value: an email address, a DID, or either of them with
+ * a display name in front — `"Alex Doe <alex@example.com>"`.
+ */
+export function parseSigner(raw: string): Exclude<SignerShorthand, string> {
+  const value = raw.trim();
+  const named = /^(.*)<([^<>]+)>$/.exec(value);
+  const address = (named ? named[2]! : value).trim();
+  const name = named ? named[1]!.trim().replace(/^"(.*)"$/, '$1').trim() : '';
+  if (!address) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+
+  const who = address.startsWith('did:')
+    ? { signerDid: address }
+    : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
+      ? { signerEmail: address }
+      : null;
+  if (!who) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+  return name ? { ...who, signerName: name } : who;
+}
+
+export function isPdf(bytes: Uint8Array): boolean {
+  // "%PDF-" within the first kilobyte, as readers accept.
+  const head = Buffer.from(bytes.subarray(0, 1024)).toString('latin1');
+  return head.includes('%PDF-');
+}
+
+export function sha256Hex(bytes: Uint8Array): string {
+  return createHash('sha256').update(bytes).digest('hex');
+}
+
+export type FingerprintMatch = 'signed_copy' | 'original' | 'none';
+
+/** Which of the server's two fingerprints, if either, a local file's hash equals. */
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
+/** A SHA-256 in lower-case hex, or null for anything else (absent, empty, malformed). */
+function fingerprint(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const hex = value.toLowerCase();
+  return SHA256_HEX.test(hex) ? hex : null;
+}
+
+export function matchFingerprint(
+  localSha256: string,
+  verification: { sha256Hash?: unknown; documentHash?: unknown },
+): FingerprintMatch {
+  // Only a well-formed hash can match: a missing or malformed fingerprint on
+  // either side is never equal to anything.
+  const local = fingerprint(localSha256);
+  if (local === null) return 'none';
+  if (fingerprint(verification.sha256Hash) === local) return 'signed_copy';
+  if (fingerprint(verification.documentHash) === local) return 'original';
+  return 'none';
+}
+
+const UNSAFE_NAME_CHARS = /[\u0000-\u001f\u007f<>:"|?*]/g;
+
+/**
+ * A file name that is safe to create in the current directory, from one the
+ * server chose. Only the last path segment survives (either kind of
+ * separator), without control characters or leading dots, at most 100
+ * characters, always ending in `.pdf`. Falls back to `<id>.pdf`, or
+ * `document.pdf` when the id is not a UUID either.
+ */
+export function safePdfName(serverName: unknown, id: string): string {
+  const fallback = isUuid(id) ? `${id.toLowerCase()}.pdf` : 'document.pdf';
+  if (typeof serverName !== 'string') return fallback;
+  const leaf = serverName.split(/[\\/]/).pop() ?? '';
+  const stem = leaf
+    .replace(UNSAFE_NAME_CHARS, '')
+    .replace(/\.pdf$/i, '')
+    .replace(/^[.\s]+/, '')
+    .replace(/[.\s]+$/, '')
+    .slice(0, 96);
+  // Windows opens the device, not a file, for these names whatever follows
+  // the first dot: a write to `nul.pdf` succeeds and leaves nothing on disk.
+  if (!stem || WINDOWS_DEVICE_NAME.test(stem.split('.')[0]!.trim())) return fallback;
+  return `${stem}.pdf`;
+}
+
+const WINDOWS_DEVICE_NAME = /^(con|prn|aux|nul|conin\$|conout\$|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])$/i;
+
+/**
+ * The API the public `verify` asks: the same one the other commands would
+ * use. An explicit `BKEY_API_URL` (or the deprecated `BKEY_BASE_URL`) wins,
+ * as it does for credentials from the environment; otherwise the default
+ * human profile's API, then the default agent profile's, then production.
+ */
+export function publicApiUrl(sources: {
+  env: { BKEY_API_URL?: string; BKEY_BASE_URL?: string };
+  humanApiUrl?: string | null;
+  agentApiUrl?: string | null;
+  fallback: string;
+}): string {
+  const url =
+    sources.env.BKEY_API_URL ||
+    sources.env.BKEY_BASE_URL ||
+    sources.humanApiUrl ||
+    sources.agentApiUrl ||
+    sources.fallback;
+  return url.replace(/\/$/, '');
+}
+
+function signerLabel(s: {
+  signerName?: string | null;
+  signerEmail?: string | null;
+  signerDid?: string | null;
+}): string {
+  const address = s.signerEmail ?? s.signerDid ?? 'unknown';
+  return s.signerName ? `${s.signerName} <${address}>` : address;
+}
+
+export function formatEnvelope(envelope: Envelope): string[] {
+  const lines = [
+    `Envelope ${envelope.id}`,
+    `  Title:   ${envelope.title}`,
+    `  Status:  ${envelope.status}`,
+  ];
+  if (envelope.expiresAt) lines.push(`  Expires: ${envelope.expiresAt}`);
+  if (envelope.completedAt) lines.push(`  Completed: ${envelope.completedAt}`);
+  if (envelope.voidedAt) {
+    lines.push(`  Voided:  ${envelope.voidedAt}${envelope.voidReason ? ` (${envelope.voidReason})` : ''}`);
+  }
+  if (envelope.signers?.length) {
+    lines.push('  Signers:');
+    for (const s of envelope.signers) {
+      const when = s.signedAt ?? s.rejectedAt;
+      const role = s.role && s.role !== 'signer' ? ` [${s.role}]` : '';
+      lines.push(`    ${s.status.padEnd(8)} ${signerLabel(s)}${role}${when ? `  ${when}` : ''}`);
+    }
+  }
+  return lines;
+}
+
+export function formatEnvelopeRow(envelope: Envelope): string {
+  return `${envelope.id}  ${envelope.status.padEnd(10)}  ${envelope.createdAt ?? ''}  ${envelope.title}`;
+}
+
+export function formatAuditEvent(event: AuditEvent): string {
+  const actor = event.actorDid ? `  ${event.actorDid}` : '';
+  return `${event.createdAt}  ${event.eventType}${actor}`;
+}
+
+export function formatVerification(v: VerificationResult): string[] {
+  const lines = [
+    v.verified ? 'Verified: every signer signed and every signature checks.' : 'NOT verified.',
+    `  Envelope:    ${v.signingRequestBundleId}`,
+  ];
+  if (v.title) lines.push(`  Title:       ${v.title}`);
+  if (v.completedAt) lines.push(`  Completed:   ${v.completedAt}`);
+  lines.push(`  Signed copy: sha256 ${v.sha256Hash}`);
+  if (v.documentHash) lines.push(`  Original:    sha256 ${v.documentHash}`);
+  for (const s of v.signers) {
+    const check =
+      s.signatureValid === null
+        ? 'nothing to check'
+        : s.signatureValid
+          ? 'signature valid'
+          : `signature INVALID${s.signatureFailure ? ` (${s.signatureFailure})` : ''}`;
+    lines.push(`  ${s.status.padEnd(8)} ${signerLabel(s)} [${s.role}] — ${check}`);
+  }
+  return lines;
+}

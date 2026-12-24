@@ -126,6 +126,16 @@ First release. `npm install @bkey/login`.
 
 Published package is still 0.3.0.
 
+### Added
+
+- **`bkey docsign` — send a PDF for signature from the terminal.** `send <file> --signer <email-or-did>` (repeatable; `"Name <address>"` sets the display name; `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait`), `status <id>`, `list`, `void <id>`, `audit <id>`, `download <id> -o file.pdf` and `verify <id> [--file signed.pdf]`. Nothing is signed by the CLI: each signer approves on their own phone. Every command takes `--json` and exits non-zero on failure; `verify` also exits non-zero when a signature does not check or when `--file` matches neither the signed copy nor the original. `verify` is public and needs no login.
+  - `download` writes the PDF as uploaded. The API does not serve the signed copy yet; it is emailed to the owner and the signers on completion.
+  - `verify` takes the request id. The API cannot look a document up by its hash yet, so a file alone is not enough; `--file` compares the file's SHA-256 with the fingerprints of the id given.
+
+### Internal
+
+- The CLI now has unit tests (`vitest run`) and a `typecheck` script; test sources are excluded from `dist/`.
+
 ### Breaking
 
 - **Node.js 22.12 is now the minimum.** `@bkey/cli` had no `engines` field while
