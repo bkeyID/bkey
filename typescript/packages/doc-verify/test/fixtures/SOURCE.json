@@ -1,0 +1,16 @@
+{
+  "note": "Files in this directory are copies. Do not edit them: copy them again from the source and update this record. src/fixtures.test.ts fails when a copy differs from what is recorded here.",
+  "files": [
+    {
+      "file": "doc-signing-field-values-hash-v2.json",
+      "repository": "bkeyID/bkey-id-backend",
+      "path": "docs/specs/fixtures/doc-signing-field-values-hash-v2.json",
+      "branch": "feat/doc-signing-field-values-salt",
+      "pullRequest": 1106,
+      "commit": "523edbf048c44ef5db03ded0a9d4574266d431e2",
+      "lastChangedIn": "c7aae70bd7a8c4055f352cc19cfbae3af0810ef6",
+      "gitBlob": "dfd90474339d5fd05caad7de6cd60565a380ef03",
+      "sha256": "4cb21c8c8e692f0e72c9d4ce2436a77ec4b9c317ca7114b75f91ef96a62a3035"
+    }
+  ]
+}

@@ -33,7 +33,6 @@ import {
   publicApiUrl,
   safePdfName,
   sha256Hex,
-  startsWithPdfHeader,
 } from '../lib/docsign.js';
 
 /**
@@ -400,7 +399,8 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       const res = await deps.fetch(link.url, { signal: AbortSignal.timeout(120_000) });
       if (!res.ok) throw new Error(`Download failed: HTTP ${res.status}`);
       const bytes = new Uint8Array(await res.arrayBuffer());
-      if (!startsWithPdfHeader(bytes)) {
+      // The same test as `send`: the link serves the PDF as uploaded.
+      if (!isPdf(bytes)) {
         throw new Error('Download failed: what the link returned is not a PDF; nothing was written');
       }
       try {

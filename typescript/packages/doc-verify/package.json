@@ -1,0 +1,59 @@
+{
+  "name": "@bkey/doc-verify",
+  "version": "0.1.0",
+  "description": "Check the signatures in a BKey-signed PDF from the file alone — no BKey account, no network, no trust in BKey's check page.",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "bin": {
+    "bkey-doc-verify": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "import": "./dist/index.js",
+      "types": "./dist/index.d.ts"
+    },
+    "./network": {
+      "import": "./dist/network.js",
+      "types": "./dist/network.d.ts"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "sideEffects": false,
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "dev": "tsc --watch",
+    "clean": "rm -rf dist",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@noble/curves": "^2.5.0",
+    "@noble/hashes": "^2.5.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "pdf-lib": "^1.17.1",
+    "typescript": "^7.0.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/bkeyID/bkey.git",
+    "directory": "typescript/packages/doc-verify"
+  },
+  "license": "Apache-2.0",
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "keywords": [
+    "bkey",
+    "pdf",
+    "signature",
+    "verify",
+    "e-signature",
+    "offline"
+  ]
+}
