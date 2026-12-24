@@ -1,0 +1,240 @@
+{
+  "name": "doc-signing-field-values-hash",
+  "version": 2,
+  "description": "Test vectors for fieldValuesHash, the hash of a signer's fillable field values that their document signing request names (bkey-id-backend src/modules/doc-signing/fields.ts). hash = lower-case hex SHA-256 of the UTF-8 bytes of canonical. canonical = RFC 8785 (JCS) JSON of {\"v\":2,\"signerId\":<signerId>,\"salt\":<salt>,\"fields\":[{\"id\",\"type\",\"label\",\"value\"}...]} with fields sorted by id. salt is the signer's fieldValuesSalt exactly as the server returned it: a string of 43 base64url characters (32 random bytes), hashed as that string and never decoded. Only the server makes a salt; a client never invents one. This is version 2 and the only version: version 1 (no salt) was never released and no server accepts it. Every client that shows or checks field values must reproduce canonical and hash for every case from input. Copy this file; do not retype it.",
+  "cases": [
+    {
+      "name": "no_fields",
+      "note": "A signer with no fillable field is never asked for this hash; the empty list is here to pin the envelope of the object.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": []
+      },
+      "canonical": "{\"fields\":[],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "4891cbf20b62efa1559dbe395d7d7949b900aa469d6c61161678dcc960de7efe"
+    },
+    {
+      "name": "one_text",
+      "note": "One text value.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Company",
+            "value": "Acme"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Company\",\"type\":\"text\",\"value\":\"Acme\"}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "c2aa1243f2b8127397ccc0af8af6099895ed9c8061613c5cbd45f103d641c052"
+    },
+    {
+      "name": "optional_left_blank",
+      "note": "A blank field is present with value null. It is never left out.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Middle name",
+            "value": null
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Middle name\",\"type\":\"text\",\"value\":null}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "06230d7c79ae4230eeb8a703f03f0a660188dc7a6a56ad454a02f4f9ab8dca86"
+    },
+    {
+      "name": "label_null",
+      "note": "A field with no label has label null.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": null,
+            "value": "Acme"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":null,\"type\":\"text\",\"value\":\"Acme\"}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "897b986d66198512c9daa54f394315c1eff160cfee468fa4a284ac9d42454e0e"
+    },
+    {
+      "name": "checkbox_true",
+      "note": "A ticked checkbox is the JSON boolean true, not a string.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "checkbox",
+            "label": "I agree to the terms",
+            "value": true
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"I agree to the terms\",\"type\":\"checkbox\",\"value\":true}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "0e79e2dd5a9443c440f8b280bcfbae0664d18471304a3cbf0ea832632a129901"
+    },
+    {
+      "name": "checkbox_false_and_blank",
+      "note": "false (unticked by the signer) and null (never touched) are different values and hash differently.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "checkbox",
+            "label": "Send me a copy",
+            "value": false
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "type": "checkbox",
+            "label": "Newsletter",
+            "value": null
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Send me a copy\",\"type\":\"checkbox\",\"value\":false},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"label\":\"Newsletter\",\"type\":\"checkbox\",\"value\":null}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "72fed3ce0669aa82adca79567760cee0cbb2edbc6250283875d63cb176c0bae8"
+    },
+    {
+      "name": "latin1_text",
+      "note": "Characters above ASCII are written as themselves in UTF-8, never as \\u escapes. The text is NFC: é is U+00E9, one code point.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Société",
+            "value": "Café Zoë & Søn — Straße 5, Málaga ¿sí?"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Société\",\"type\":\"text\",\"value\":\"Café Zoë & Søn — Straße 5, Málaga ¿sí?\"}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "4ac414b415c6ae652c1cadf2bf9bb61d6f035ac134c2e351b08616cfc1d1f20f"
+    },
+    {
+      "name": "json_escapes",
+      "note": "A double quote and a backslash are escaped as JSON requires; a solidus is not.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Trading as",
+            "value": "Dunder \"Mifflin\" \\ Scranton / PA"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Trading as\",\"type\":\"text\",\"value\":\"Dunder \\\"Mifflin\\\" \\\\ Scranton / PA\"}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "1fbe0fa1852e669d33a76d4681e9bad26ae11351ec42cdf25663973b34db75cc"
+    },
+    {
+      "name": "sorted_by_id",
+      "note": "fields are sorted by id (as text) whatever order they are given in. The input here is deliberately out of order; canonical shows the order that is hashed.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "ffffffff-ffff-4fff-8fff-ffffffffffff",
+            "type": "checkbox",
+            "label": "Agree",
+            "value": true
+          },
+          {
+            "id": "22222222-2222-4222-8222-222222222222",
+            "type": "text",
+            "label": "Title",
+            "value": "CEO"
+          },
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "type": "text",
+            "label": "Email",
+            "value": "pat@example.com"
+          },
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Full name",
+            "value": "Pat Lee"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Full name\",\"type\":\"text\",\"value\":\"Pat Lee\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"label\":\"Title\",\"type\":\"text\",\"value\":\"CEO\"},{\"id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"label\":\"Email\",\"type\":\"text\",\"value\":\"pat@example.com\"},{\"id\":\"ffffffff-ffff-4fff-8fff-ffffffffffff\",\"label\":\"Agree\",\"type\":\"checkbox\",\"value\":true}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "4759afc98c06c3b09163359ac9127f95b863bf76badd35daf1e8ff9fc7c99e1c"
+    },
+    {
+      "name": "other_signer_same_values",
+      "note": "The same values for another signer hash differently: signerId is part of what is hashed. Compare with one_text.",
+      "input": {
+        "signerId": "f3e1d2c4-b5a6-4978-8a9b-0c1d2e3f4a5b",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Company",
+            "value": "Acme"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Company\",\"type\":\"text\",\"value\":\"Acme\"}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"f3e1d2c4-b5a6-4978-8a9b-0c1d2e3f4a5b\",\"v\":2}",
+      "hash": "79c2b7439b3e7bcd12b303c7538ec3094c9056c540f7b78e9a25e62b3926db2a"
+    },
+    {
+      "name": "other_salt_same_values",
+      "note": "The same signer and values with another salt hash differently: the salt is part of what is hashed. Compare with one_text.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "5lvXbYW9w5cppcX7luXutThA93oPyS_8P1joJ8v2bVA",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "text",
+            "label": "Company",
+            "value": "Acme"
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"Company\",\"type\":\"text\",\"value\":\"Acme\"}],\"salt\":\"5lvXbYW9w5cppcX7luXutThA93oPyS_8P1joJ8v2bVA\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "2e095d88d029ebd83d10fc92862f2f2a35fc96ea9ce44694c511fc217f5349c6"
+    },
+    {
+      "name": "checkbox_false",
+      "note": "An unticked checkbox with the same salt as checkbox_true. Without the salt, these two hashes are all it would take to learn which one a signer chose.",
+      "input": {
+        "signerId": "0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31",
+        "salt": "wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw",
+        "fields": [
+          {
+            "id": "11111111-1111-4111-8111-111111111111",
+            "type": "checkbox",
+            "label": "I agree to the terms",
+            "value": false
+          }
+        ]
+      },
+      "canonical": "{\"fields\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"label\":\"I agree to the terms\",\"type\":\"checkbox\",\"value\":false}],\"salt\":\"wTZ02ANz5wdUY1YZYvqa59OQMbyQmqEv8SGoHHGjcdw\",\"signerId\":\"0b9f3c2e-6a51-4d0e-9c1b-2f7a8e5d4c31\",\"v\":2}",
+      "hash": "e5ae0a5b40d291acb65b9e1ffc320244ffeefb79f6a80925f4d248148c651af2"
+    }
+  ]
+}

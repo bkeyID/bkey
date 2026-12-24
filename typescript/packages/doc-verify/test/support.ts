@@ -2,9 +2,18 @@
 
 // Builds the PDFs the tests read. Nothing here is published.
 
+import { readFileSync } from 'node:fs';
 import { PDFDocument } from 'pdf-lib';
 
 export const PROOF_NAME = 'bkey-sign-proof.json';
+
+export function fixture(name: string): Uint8Array {
+  return new Uint8Array(readFileSync(new URL(`./fixtures/${name}`, import.meta.url)));
+}
+
+export function fixtureJson<T>(name: string): T {
+  return JSON.parse(Buffer.from(fixture(name)).toString('utf8')) as T;
+}
 
 /** A one-page PDF with nothing attached: what a sender uploads. */
 export async function blankPdf(width = 612, height = 792): Promise<Uint8Array> {

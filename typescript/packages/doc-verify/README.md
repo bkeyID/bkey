@@ -22,5 +22,9 @@ back as `invalid` (not a readable BKey-signed PDF) or `unverifiable` (this
 reader could not read it, which says nothing about the document), with a reason
 code.
 
+`fieldValuesHash` is the hash a signer signs over the values they typed into a
+document's boxes. It is checked here against the BKey server's own test
+vectors, copied byte for byte (`test/fixtures/SOURCE.json` records where from).
+
 Node 20.19 or later, and current browsers: it needs `DecompressionStream` and
 nothing else from the platform.
