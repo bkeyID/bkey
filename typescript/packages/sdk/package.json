@@ -1,7 +1,7 @@
 {
   "name": "@bkey/sdk",
   "version": "0.2.0",
-  "description": "BKey SDK — biometric approval, vault, and checkout for AI agents",
+  "description": "BKey SDK — biometric approval, vault, checkout, and document signing for AI agents",
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
