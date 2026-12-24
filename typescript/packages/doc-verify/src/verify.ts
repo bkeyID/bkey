@@ -407,11 +407,18 @@ function checkDeviceKeySigner(
   return { finding: valid, fields };
 }
 
+/**
+ * `records` receives, by `signerId`, the payload of BKey's record of a signer
+ * with no key, and only once the record's signature verified and it names
+ * this envelope, signer entry and document. What a signer group reads of
+ * such a signer, it reads from there.
+ */
 async function checkSigner(
   proof: { envelopeId: string; documentHash: string },
   entry: Json,
   index: number,
   options: VerifyOptions,
+  records: Map<string, Json>,
 ): Promise<SignerResult> {
   const base = {
     index,
@@ -495,6 +502,7 @@ async function checkSigner(
         ...finding('invalid', 'field_values_mismatch', 'The answers shown for this signer are not the ones in the record of their signing.'),
       };
     }
+    records.set(base.signerId, attested.payload);
     // When they signed is the record's word, which is signed, not the entry's.
     return {
       ...guest,
@@ -661,13 +669,15 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   }
 
   const checkedSigners: SignerResult[] = [];
+  const records = new Map<string, Json>();
   for (const [index, entry] of entries.entries()) {
-    checkedSigners.push(await checkSigner(named, entry, index, options));
+    checkedSigners.push(await checkSigner(named, entry, index, options, records));
   }
   // Also with no group stated: a signer who signed as a member of one is
   // then a signer whose group the proof does not account for.
-  const signers = bindSignersToGroups(statedGroups, entries, checkedSigners);
-  const groups: GroupResult[] = settleGroups(statedGroups, signers, entries);
+  const binding = bindSignersToGroups(statedGroups, entries, checkedSigners, records);
+  const signers = binding.signers;
+  const groups: GroupResult[] = settleGroups(statedGroups, binding, entries, records);
 
   const all: Finding[] = [...signers, ...groups, document];
   // A proof for another envelope than the one asked about is the wrong
@@ -712,21 +722,20 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   if (groups.length > 0) {
     checked.push({
       code: 'groups',
-      text: 'For each signer group: who signed was counted again from the signatures that check, each distinct signer once, and compared with the threshold; what the proof says of the outcome was not relied on. For each member who signed with their own key: that the request they signed names this group, its name, its threshold and its size.',
+      text: "For each signer group: that the hash of its members is the hash of the members it names, made again here, and that those are exactly the members it lists as signed and as not signed, each once; who signed, counted again from the signatures that check, each distinct signer once, and compared with the threshold; what the proof says of the outcome was not relied on. For each member counted: that what they signed (their request, or BKey's record for a member who signed from an email link) names this group, its name, its threshold, its size and that hash of its members; and that they sit in their own seat (the DID that signed, or the address in BKey's record, is the one the members name for it).",
     });
     notChecked.push({
       code: 'group_members',
-      text: 'Who else was in a signer group. The members listed as not having signed, their names and why (not needed, declined, did not sign) are the proof\'s word; no signature covers them.',
+      text: "What became of the members of a signer group who did not sign. Who they are (a DID, or the hash of an email address) is in the members every counted member signed; their names and why they did not sign (not needed, declined, did not sign) are the proof's word, and no signature covers those.",
     });
-    const counted = new Set(groups.flatMap((group) => group.signed));
     notChecked.push({
       code: 'group_member_identity',
-      text: 'That a signer counted toward a group was a member of it, and that the signers counted are different people. Nothing in the file shows either: the proof names a member only by a row id, and anyone holding the PDF can make a key, sign a request that names this envelope, document and group, and list it under a seat nobody signed for. What was checked is only that no two counted signers share a DID, a key, or (for a signer with no key) the address in BKey\'s record. Compare each counted signer\'s DID with the people you expect.',
+      text: "That the members of a signer group are the people the sender chose, and that they are different people. Every counted member signed the same list of members, so nobody can be added to a group whose members signed; but if every counted signature was made by one forger, with one list they all name, nothing in the file tells. Two members with different DIDs, keys or addresses are counted as two; whether they are two people the file cannot say. Compare each counted signer's DID with the people you expect.",
     });
-    if (signers.some((s) => (s.assurance === 'email_link' || s.assurance === 'embedded_sender_vouched') && counted.has(s.signerId))) {
+    if (groups.some((group) => group.seatUnconfirmed.length > 0)) {
       notChecked.push({
-        code: 'group_rule_email_link',
-        text: "That a group member who holds no key (who signed from an email link, or from a link the sender showed them) signed under the group's rule. BKey's record of such a signing does not name the group, its threshold or its size; only a member who signed with their own key signed those.",
+        code: 'group_seat_address',
+        text: "That a group member invited by email address who signed in the app, with an account, is that address's owner. The members name the seat by the address; the signature is by a DID; the file holds nothing that ties the two. Such a member is not counted here. BKey's own check counts them when its records hold that account for the seat: that is BKey's word, as the binding of an address to an account always is.",
       });
     }
   }
