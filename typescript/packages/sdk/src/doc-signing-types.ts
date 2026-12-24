@@ -218,6 +218,10 @@ export interface SendForSignatureInput {
   /** Defaults to the filename without `.pdf`. */
   title?: string;
   description?: string;
+  /**
+   * Defaults to `parallel`. With `sequential`, a signer given without a
+   * `stepOrder` gets its place in `signers` (1, 2, 3, ...).
+   */
   signingOrder?: SigningOrder;
   signers: SignerShorthand[];
   expiresInDays?: number;
