@@ -102,6 +102,20 @@ jobs:
           echo "@bkey/cli $pkg_version matches tag $tag"
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      # The CLI is published with the exact versions of the workspace
+      # packages it depends on. One that is not on npm yet would make every
+      # install of this CLI fail: publish those first.
+      - name: Workspace dependencies must already be on npm
+        run: |
+          for dep in sdk doc-verify; do
+            NAME="@bkey/$dep"
+            VERSION=$(node -p "require('./packages/$dep/package.json').version")
+            if ! npm view "$NAME@$VERSION" version >/dev/null 2>&1; then
+              echo "::error::$NAME@$VERSION is not on npm. Release it before @bkey/cli."
+              exit 1
+            fi
+            echo "$NAME@$VERSION is on npm"
+          done
       - run: pnpm --filter @bkey/cli publish --access public --no-git-checks --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

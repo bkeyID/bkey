@@ -1,11 +1,13 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { generateKeyPairSync, sign } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BKey, DocSigningError, DocSigningIncompleteError, DocSigningTimeoutError } from '@bkey/sdk';
 import type { Envelope } from '@bkey/sdk';
+import { canonicalSha256Hex } from '@bkey/doc-verify';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
 import { matchFingerprint, parseSigner, publicApiUrl, safePdfName, sha256Hex } from '../lib/docsign.js';
 
@@ -772,6 +774,228 @@ describe('bkey docsign verify', () => {
     j.api.verify.mockResolvedValue(verification(true));
     expect(await j.run('verify', ID, '--file', other, '--json')).toBe(1);
     expect(j.json()).toMatchObject({ ok: false, verified: true, file: { match: 'none' } });
+  });
+
+  describe('--offline: the signed PDF alone, with no request', () => {
+    const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+    const base58 = (bytes: Uint8Array): string => {
+      let n = 0n;
+      for (const b of bytes) n = n * 256n + BigInt(b);
+      let text = '';
+      for (; n > 0n; n /= 58n) text = B58[Number(n % 58n)] + text;
+      return text;
+    };
+
+    /** A PDF with `proof` attached as bkey-sign-proof.json, written by hand. */
+    const pdfWith = (proof: unknown): Buffer => {
+      const data = Buffer.from(JSON.stringify(proof));
+      const objects = [
+        '<< /Type /Catalog /Names << /EmbeddedFiles << /Names [(bkey-sign-proof.json) 2 0 R] >> >> >>',
+        '<< /Type /Filespec /F (bkey-sign-proof.json) /EF << /F 3 0 R >> >>',
+        `<< /Type /EmbeddedFile /Length ${data.length} >>\nstream\n${data.toString('latin1')}\nendstream`,
+      ];
+      let out = '%PDF-1.7\n';
+      const offsets = objects.map((body, i) => {
+        const at = out.length;
+        out += `${i + 1} 0 obj\n${body}\nendobj\n`;
+        return at;
+      });
+      const rows = offsets.map((o) => `${String(o).padStart(10, '0')} 00000 n \n`).join('');
+      out += `xref\n0 4\n0000000000 65535 f \n${rows}trailer\n<< /Size 4 /Root 1 0 R >>\nstartxref\n${out.length}\n%%EOF\n`;
+      return Buffer.from(out, 'latin1');
+    };
+
+    /** A proof one signer really signed for PDF, built the way the server builds it. */
+    const signedProof = (change: (message: string) => string = (m) => m) => {
+      const { privateKey, publicKey } = generateKeyPairSync('ed25519');
+      const raw = Buffer.from(publicKey.export({ format: 'jwk' }).x!, 'base64url');
+      const publicKeyMultibase = `z${base58(Uint8Array.from([0xed, 0x01, ...raw]))}`;
+      const did = `did:bkey:${publicKeyMultibase}`;
+      const payload = { signingRequestBundleId: ID, documentHash: sha256Hex(PDF), filename: 'nda.pdf' };
+      const signedMessage = [
+        'Owner requests your signature:',
+        did,
+        '',
+        'Sign document: NDA',
+        '',
+        'Transaction: doc_signing',
+        'Requester: Owner',
+        `Challenge: ${'c'.repeat(64)}`,
+        `Payload Hash: ${canonicalSha256Hex(payload)}`,
+        'Issued At: 2026-12-01T00:00:00.000Z',
+        'Expiration Time: 2026-12-31T00:00:00.000Z',
+      ].join('\n');
+      return {
+        type: 'BKeySignProof',
+        version: 2,
+        documentHash: sha256Hex(PDF),
+        signingRequestBundleId: ID,
+        created: '2026-12-02T00:00:00.000Z',
+        verificationUrl: `https://bkey.id/verify/doc/${ID}`,
+        signers: [
+          {
+            assurance: 'device_key',
+            signerId: 's1',
+            signerDid: did,
+            verificationMethod: `${did}#key-0`,
+            signatureType: 'Ed25519Signature2020',
+            signatureValue: sign(null, Buffer.from(signedMessage), privateKey).toString('base64'),
+            signedMessage: change(signedMessage),
+            payload,
+            publicKeyMultibase,
+            signedAt: '2026-12-02T00:00:00.000Z',
+          },
+        ],
+        signatures: [],
+      };
+    };
+
+    const write = (name: string, bytes: Buffer): string => {
+      const path = join(dir, name);
+      writeFileSync(path, bytes);
+      return path;
+    };
+    /** Nothing may be asked of BKey, with or without credentials. */
+    const expectNoRequest = (h: ReturnType<typeof harness>): void => {
+      expect(h.publicApi).not.toHaveBeenCalled();
+      expect(h.apiOpts).toEqual([]);
+      expect(h.fetchMock).not.toHaveBeenCalled();
+      expect(h.api.verify).not.toHaveBeenCalled();
+    };
+
+    it('exits 0 and names each signer when the signatures and the original check', async () => {
+      const h = harness();
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      expect(await h.run('verify', '--file', signed, '--offline', '--original', pdfPath)).toBe(0);
+      expect(h.out[0]).toBe('nda-signed.pdf: VALID');
+      expect(h.out.join('\n')).toMatch(/ {2}1\. did:bkey:z6Mk\w+: valid/);
+      expect(h.out.join('\n')).toContain('Not checked:');
+      expect(h.err).toEqual([]);
+      expectNoRequest(h);
+    });
+
+    it('exits 2, not 0, without the original: the file alone does not show what was signed', async () => {
+      const h = harness();
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      expect(await h.run('verify', '--file', signed, '--offline')).toBe(2);
+      expect(h.out[0]).toBe('nda-signed.pdf: UNVERIFIABLE (original_not_supplied)');
+      expect(h.out.join('\n')).toMatch(/ {2}1\. did:bkey:z6Mk\w+: valid/);
+      expectNoRequest(h);
+    });
+
+    it('exits 1 for a changed proof, another document, or a file that is not a signed PDF', async () => {
+      const forged = write('forged.pdf', pdfWith(signedProof((m) => m.replace('NDA', 'Loan'))));
+      const h = harness();
+      expect(await h.run('verify', '--file', forged, '--offline', '--original', pdfPath)).toBe(1);
+      expect(h.out[0]).toBe('forged.pdf: INVALID (bad_signature)');
+
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      const other = harness();
+      expect(
+        await other.run('verify', '--file', signed, '--offline', '--original', write('other.pdf', Buffer.from('%PDF-1.7 other'))),
+      ).toBe(1);
+      expect(other.out[0]).toBe('nda-signed.pdf: INVALID (document_hash_mismatch)');
+
+      const plain = harness();
+      expect(await plain.run('verify', '--file', pdfPath, '--offline')).toBe(1);
+      // The fixture is a header with nothing after it.
+      expect(plain.out[0]).toBe('nda.pdf: INVALID (pdf_malformed)');
+      for (const each of [h, other, plain]) expectNoRequest(each);
+    });
+
+    it('--json prints one object with the per-signer results', async () => {
+      const h = harness();
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      expect(await h.run('verify', '--file', signed, '--offline', '--original', pdfPath, '--json')).toBe(0);
+      expect(h.json()).toMatchObject({
+        ok: true,
+        offline: true,
+        status: 'valid',
+        file: { path: signed },
+        original: { sha256: sha256Hex(PDF) },
+        proof: { envelopeId: ID, documentHash: sha256Hex(PDF) },
+        document: { status: 'valid' },
+        signers: [{ status: 'valid', keyBinding: 'self_certifying' }],
+      });
+      expect(h.json().notChecked.length).toBeGreaterThan(0);
+
+      const j = harness();
+      expect(await j.run('verify', '--file', signed, '--offline', '--json')).toBe(2);
+      expect(j.json()).toMatchObject({ ok: false, status: 'unverifiable', reason: 'original_not_supplied' });
+      expect(j.out).toHaveLength(1);
+    });
+
+    it('an id given with the file must be the one the proof is for', async () => {
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      const same = harness();
+      expect(await same.run('verify', ID, '--file', signed, '--offline', '--original', pdfPath)).toBe(0);
+
+      const otherId = '11111111-1111-4111-8111-111111111111';
+      const h = harness();
+      expect(await h.run('verify', otherId, '--file', signed, '--offline', '--original', pdfPath)).toBe(1);
+      // The first line is the answer: never VALID beside a non-zero exit.
+      expect(h.out[0]).toBe('nda-signed.pdf: INVALID (envelope_mismatch)');
+      expect(h.out[1]).toContain(`is for envelope ${ID}`);
+
+      const j = harness();
+      expect(await j.run('verify', otherId, '--file', signed, '--offline', '--original', pdfPath, '--json')).toBe(1);
+      expect(j.json()).toMatchObject({ ok: false, status: 'invalid', reason: 'envelope_mismatch', signers: [{ status: 'valid' }] });
+      expectNoRequest(h);
+    });
+
+    it('--json: every answer that is not exit 0 says why in reason', async () => {
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      const cases: [string[], number][] = [
+        [['--file', signed, '--offline'], 2],
+        [['--file', signed, '--offline', '--original', write('other.pdf', Buffer.from('%PDF-1.7 other'))], 1],
+        [['--file', pdfPath, '--offline'], 1],
+        [['11111111-1111-4111-8111-111111111111', '--file', signed, '--offline', '--original', pdfPath], 1],
+        [['--file', write('forged.pdf', pdfWith(signedProof((m) => m.replace('NDA', 'Loan')))), '--offline', '--original', pdfPath], 1],
+      ];
+      for (const [args, code] of cases) {
+        const h = harness();
+        expect(await h.run('verify', ...args, '--json'), args.join(' ')).toBe(code);
+        expect(h.json().ok).toBe(false);
+        expect(h.json().status).not.toBe('valid');
+        expect(typeof h.json().reason, args.join(' ')).toBe('string');
+      }
+    });
+
+    it('prints nothing from the file that acts on a terminal, in text or in JSON', async () => {
+      const proof = signedProof();
+      const hostile = { ...proof, signers: [{ ...proof.signers[0]!, signerDid: `${proof.signers[0]!.signerDid}\u200f\u202e\u001b[2J` }] };
+      const signed = write('nda-signed.pdf', pdfWith(hostile));
+      for (const flags of [[], ['--json']]) {
+        const h = harness();
+        expect(await h.run('verify', '--file', signed, '--offline', '--original', pdfPath, ...flags)).toBe(1);
+        expect(h.out.join('\n')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\p{Cf}]/u);
+      }
+    });
+
+    it('reads a file through one handle and never past the limit', async () => {
+      const h = harness();
+      const big = join(dir, 'big.pdf');
+      writeFileSync(big, Buffer.alloc(64 * 1024 * 1024 + 1));
+      expect(await h.run('verify', '--file', big, '--offline')).toBe(1);
+      expect(h.err.at(-1)).toContain('was not read');
+      rmSync(big);
+      expect(await h.run('verify', '--file', dir, '--offline')).toBe(1);
+      expect(h.err.at(-1)).toContain('No such file');
+    });
+
+    it('bad usage exits 1 before anything is read or asked', async () => {
+      const h = harness();
+      expect(await h.run('verify', '--offline')).toBe(1);
+      expect(h.err.at(-1)).toContain('--offline needs --file');
+      expect(await h.run('verify', '--file', join(dir, 'nope.pdf'), '--offline')).toBe(1);
+      expect(await h.run('verify', '--file', pdfPath, '--offline', '--original', dir)).toBe(1);
+      expect(await h.run('verify', ID, '--original', pdfPath)).toBe(1);
+      expect(h.err.at(-1)).toContain('--original is only used with --offline');
+      expect(await h.run('verify')).toBe(1);
+      expect(await h.run('verify', '--file', pdfPath)).toBe(1);
+      expect(h.err.at(-1)).toContain('--offline');
+      expectNoRequest(h);
+    });
   });
 
   it('a file path in place of the id explains that lookup by hash is not available', async () => {

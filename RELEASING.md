@@ -86,6 +86,10 @@ gh release create python-v0.2.0 --title "bkey-sdk v0.2.0" --generate-notes
 
 CI automatically publishes to the correct registry.
 
+`@bkey/cli` depends on `@bkey/sdk` and `@bkey/doc-verify` at the exact
+versions in this repo. Release those first and wait for them to be on npm:
+the CLI's publish job stops if either version is missing.
+
 ### 4. Verify
 
 ```bash

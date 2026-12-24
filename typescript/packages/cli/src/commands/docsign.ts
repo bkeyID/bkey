@@ -1,7 +1,7 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { Command, InvalidArgumentError } from 'commander';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
   BKey,
@@ -10,6 +10,7 @@ import {
   DocSigningTimeoutError,
   type EnvelopeStatus,
 } from '@bkey/sdk';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -97,6 +98,8 @@ interface CommonOpts extends RequireConfigOptions {
   json?: boolean;
 }
 
+type VerifyOpts = CommonOpts & { file?: string; offline?: boolean; original?: string };
+
 const ENVELOPE_STATUSES: EnvelopeStatus[] = [
   'draft',
   'active',
@@ -132,6 +135,39 @@ function positiveInt(label: string, max?: number): (raw: string) => number {
     }
     return n;
   };
+}
+
+/**
+ * Read a PDF for the offline check through one handle: checked to be a
+ * regular file, and never read past the size limit, even if the file grows
+ * or is swapped after it was measured.
+ */
+function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
+  const path = resolve(given);
+  let fd: number;
+  try {
+    fd = openSync(path, 'r');
+  } catch {
+    throw new Error(`No such file: ${given}`);
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`No such file: ${given}`);
+    const tooLarge = new Error(`${given} is larger than ${DEFAULT_MAX_PDF_BYTES} bytes and was not read`);
+    if (stat.size > DEFAULT_MAX_PDF_BYTES) throw tooLarge;
+    const bytes = new Uint8Array(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const got = readSync(fd, bytes, length, bytes.length - length, length);
+      if (got === 0) break;
+      length += got;
+    }
+    if (length > DEFAULT_MAX_PDF_BYTES) throw tooLarge;
+    if (length > stat.size) throw new Error(`${given} changed while it was being read`);
+    return { path, bytes: bytes.subarray(0, length) };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function hint(err: DocSigningError): string {
@@ -426,19 +462,65 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
   // ── verify ─────────────────────────────────────────────────────────
 
   command
-    .command('verify <id>')
+    .command('verify [id]')
     .description(
-      'Check a completed request: every signer signed and every signature is valid. Public; needs no login.',
+      'Check a completed request: every signer signed and every signature is valid. Public; needs no login. With --offline, check a signed PDF from the file alone, with no request to BKey.',
     )
     .option('--file <pdf>', "Also compare a local PDF's SHA-256 with the server's fingerprints")
+    .option(
+      '--offline',
+      'Check the signatures in the proof inside --file. Makes no request; exit 0 valid, 1 invalid, 2 unverifiable',
+    )
+    .option(
+      '--original <pdf>',
+      'With --offline: the document as it was before signing. Needed for "valid": the signers signed its SHA-256',
+    )
     .option('--json', 'Machine-readable output on stdout')
     .action(
-      run(async (id: string, opts: CommonOpts & { file?: string }) => {
+      run(async (id: string | undefined, opts: VerifyOpts) => {
+        if (opts.offline) {
+          if (!opts.file) throw new Error('--offline needs --file <pdf>: the signed PDF to check');
+          if (id !== undefined && !isUuid(id)) throw new Error(`"${id}" is not a request id`);
+          const signed = readPdfBounded(opts.file);
+          const original = opts.original ? readPdfBounded(opts.original) : undefined;
+          // No client is built and nothing is fetched: the file is all there
+          // is. An id given with the file must be the one the proof is for;
+          // a sound proof for another request is invalid (envelope_mismatch).
+          const result = await verifyPdf(signed.bytes, { original: original?.bytes, envelopeId: id });
+          const code = exitCodeFor(result);
+          if (opts.json) {
+            // Text from the file is escaped, so nothing in it acts on a terminal.
+            out(
+              jsonLine(
+                {
+                  ok: code === 0,
+                  offline: true,
+                  file: { path: signed.path, sha256: sha256Hex(signed.bytes) },
+                  ...(original ? { original: { path: original.path, sha256: sha256Hex(original.bytes) } } : {}),
+                  ...result,
+                },
+                2,
+              ),
+            );
+          } else {
+            for (const line of formatResult(result, basename(signed.path))) out(line);
+          }
+          if (code !== 0) exit(code);
+          return;
+        }
+        if (opts.original) throw new Error('--original is only used with --offline');
+        if (id === undefined) {
+          throw new Error(
+            opts.file
+              ? `verify needs the request id: the API cannot look a document up by its hash yet. Use: bkey docsign verify <id> --file ${opts.file}, or check the file alone with: bkey docsign verify --file ${opts.file} --offline`
+              : 'verify needs a request id, or --file <pdf> --offline to check a signed PDF on its own',
+          );
+        }
         if (!isUuid(id)) {
           const looksLikeFile = existsSync(resolve(id));
           throw new Error(
             looksLikeFile
-              ? `verify needs the request id: the API cannot look a document up by its hash yet. Use: bkey docsign verify <id> --file ${id}`
+              ? `verify needs the request id: the API cannot look a document up by its hash yet. Use: bkey docsign verify <id> --file ${id}, or check the file alone with: bkey docsign verify --file ${id} --offline`
               : `"${id}" is not a request id`,
           );
         }

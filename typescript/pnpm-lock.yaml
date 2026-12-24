@@ -45,6 +45,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@bkey/doc-verify':
+        specifier: workspace:*
+        version: link:../doc-verify
       '@bkey/sdk':
         specifier: workspace:*
         version: link:../sdk
