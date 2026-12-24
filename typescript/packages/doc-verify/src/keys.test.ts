@@ -9,18 +9,24 @@ const MESSAGE = 'Owner requests your signature:\ndid:bkey:zExample\n\nSign docum
 const bytes = (text: string) => base64Bytes(text)!;
 
 describe('decoding', () => {
-  it('reads base64 exactly as the server does (Node Buffer), whatever the text', () => {
-    expect(toHex(base64Bytes('+/8='))).toBe('fbff');
-    expect(toHex(base64Bytes('-_8'))).toBe('fbff');
+  it('reads base64 exactly as the server does (Node Buffer), for any text up to U+00FF', () => {
+    expect(toHex(base64Bytes('+/8=')!)).toBe('fbff');
+    expect(toHex(base64Bytes('-_8')!)).toBe('fbff');
     const odd = [
       '', 'Y', 'YWJjZA==', ' aGVs\nbG8= ', 'YWJjZ', 'YWJjZB', 'YWJjZP', 'YW*JjZA', 'aGVs*G8=',
-      'YWJj\u00a0ZA', 'YWJj\u2028ZA', 'YW\u000bJj', '\ufeffYWJj', '\u00e9YWJj', '\ud83d\ude00YWJj',
+      'YWJj\u00a0ZA', 'YW\u000bJj', '\u00e9YWJj', 'YWJj\u00ffZA', 'YW\u0000Jj', 'YW.Jj,ZA',
       'YW=JjZA', '=YWJj', 'YWJjZA=x', 'YWJjZA==YWJj', 'YW-_', 'a'.repeat(1001),
-      // Node reads the low byte of each UTF-16 unit: U+0141 is "A", U+013D is "=".
-      '\u0141YWJj', '\u013dYWJj', 'YW\u0241Jj', 'YW\u203dJj', '\ud83dYWJj', '\ude00YWJj', '\uff21YWJj', '\u3d00YWJj',
     ];
     for (const text of odd) {
-      expect(toHex(base64Bytes(text)), JSON.stringify(text)).toBe(Buffer.from(text, 'base64').toString('hex'));
+      expect(toHex(base64Bytes(text)!), JSON.stringify(text)).toBe(Buffer.from(text, 'base64').toString('hex'));
+    }
+  });
+
+  it('refuses base64 with a character above U+00FF, which Node builds read differently', () => {
+    // Node on one machine reads U+0141 as "A" (its low byte) and on another
+    // skips it: no one answer to match, so none is given.
+    for (const text of ['\u0141YWJj', '\u013dYWJj', 'YW\u203dJj', 'YWJj\u2028ZA', '\ud83d\ude00YWJj', 'YWJj\ufeff', 'YWJjZA==\u0141']) {
+      expect(base64Bytes(text), JSON.stringify(text)).toBeNull();
     }
   });
 
