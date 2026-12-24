@@ -1,5 +1,6 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
+import { printable } from '@bkey/doc-verify';
 import { createHash } from 'node:crypto';
 import type { AuditEvent, Envelope, SignerShorthand, VerificationResult } from '@bkey/sdk';
 
@@ -157,7 +158,9 @@ export function formatEnvelope(envelope: Envelope): string[] {
       lines.push(`    ${g.name}: ${g.threshold} of ${g.size} required; ${g.signed} signed (${state})`);
     }
   }
-  return lines;
+  // Titles, names and group names are whatever the sender typed: nothing in
+  // them may move the cursor, recolour the terminal or reverse the reading.
+  return lines.map(printable);
 }
 
 export function formatEnvelopeRow(envelope: Envelope): string {
@@ -197,5 +200,7 @@ export function formatVerification(v: VerificationResult): string[] {
     }
   }
   for (const g of v.groups ?? []) lines.push(`  Group ${g.name}: ${g.summary}`);
-  return lines;
+  // Every string here is the sender's or a signer's: the title, the names,
+  // the group names, and the sender's name inside the identity statement.
+  return lines.map(printable);
 }

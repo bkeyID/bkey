@@ -127,3 +127,52 @@ describe('formatEnvelope', () => {
     expect(lines.join('\n')).not.toMatch(/group|embedded/i);
   });
 });
+
+describe('text from the server never acts on the terminal', () => {
+  // An escape sequence, a line break, a bidi override and a zero-width space.
+  const HOSTILE = '\u001b]52;c;ZWNobw==\u0007\nX\u202e\u200b';
+  const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u;
+
+  it('formatVerification: group names, summaries, the identity statement, names and the title', () => {
+    const lines = formatVerification(
+      verification({
+        title: `Deed${HOSTILE}`,
+        signers: [
+          signer(`Ben${HOSTILE}`, {
+            signerEmail: 'ben@example.com',
+            group: `Board${HOSTILE}`,
+            assurance: 'embedded_sender_vouched',
+            identifiedBy: `Olive${HOSTILE}`,
+            identityStatement: `Identified by Olive${HOSTILE}, not by BKey`,
+          }),
+        ],
+        groups: [
+          {
+            name: `Board${HOSTILE}`,
+            threshold: 1,
+            size: 2,
+            met: true,
+            signed: [`Ben${HOSTILE}`],
+            notSigned: [],
+            summary: `1 of 2 required; 1 signed (Ben${HOSTILE})`,
+          },
+        ],
+      }),
+    );
+    for (const line of lines) expect(line).not.toMatch(UNSEEN);
+    expect(lines).toContain('           Identified by Olive?]52;c;ZWNobw==??X??, not by BKey');
+    expect(lines.at(-1)).toBe('  Group Board?]52;c;ZWNobw==??X??: 1 of 2 required; 1 signed (Ben?]52;c;ZWNobw==??X??)');
+  });
+
+  it('formatEnvelope: group names, signer names and the title', () => {
+    const lines = formatEnvelope({
+      id: ID,
+      title: `Deed${HOSTILE}`,
+      status: 'active',
+      signers: [signer(`Ada${HOSTILE}`, { groupId: 'g1' })],
+      groups: [{ id: 'g1', name: `Board${HOSTILE}`, threshold: 1, size: 2, signed: 1, stepOrder: 1, status: 'met' }],
+    } as unknown as Envelope);
+    for (const line of lines) expect(line).not.toMatch(UNSEEN);
+    expect(lines.at(-1)).toBe('    Board?]52;c;ZWNobw==??X??: 1 of 2 required; 1 signed (reached)');
+  });
+});
