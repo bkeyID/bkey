@@ -483,7 +483,8 @@ async function checkSigner(
   return { ...base, status: 'valid', keyBinding: bound.how, fields: checked.fields };
 }
 
-function failed(status: Status, reason: ReasonCode, detail: string): VerifyResult {
+/** The result for a file or proof that could not be checked at all. */
+export function failed(status: Status, reason: ReasonCode, detail: string): VerifyResult {
   return {
     status,
     reason,
@@ -612,8 +613,17 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   }
 
   const all: Finding[] = [...signers, document];
+  // A proof for another envelope than the one asked about is the wrong
+  // file, however sound it is: that comes first.
+  const otherEnvelope =
+    typeof options.envelopeId === 'string' && options.envelopeId.toLowerCase() !== envelopeId.toLowerCase()
+      ? finding('invalid', 'envelope_mismatch', `The proof in this file is for envelope ${shown(envelopeId)}, not the one asked about.`)
+      : undefined;
   const worst =
-    all.find((f) => f.status === 'invalid') ?? all.find((f) => f.status === 'unverifiable') ?? valid;
+    otherEnvelope ??
+    all.find((f) => f.status === 'invalid') ??
+    all.find((f) => f.status === 'unverifiable') ??
+    valid;
 
   const checked: CheckNote[] = [
     { code: 'proof_read', text: 'The proof was read out of the PDF and is a version this package knows.' },

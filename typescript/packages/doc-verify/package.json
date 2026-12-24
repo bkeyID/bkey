@@ -5,6 +5,9 @@
   "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
+  "bin": {
+    "bkey-doc-verify": "./dist/bin.js"
+  },
   "exports": {
     ".": {
       "import": "./dist/index.js",

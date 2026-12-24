@@ -6,6 +6,12 @@ This repo follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [
 
 ---
 
+## `@bkey/doc-verify` 0.1.0 — unreleased
+
+### Added
+
+- **A standalone checker for BKey-signed PDFs.** `verifyPdf(bytes, { original })` reads the proof attached to a signed PDF and checks every signer's signature, that it covers this envelope and document, that the key belongs to the signer's DID, and that any answers typed into the document are the ones signed. It needs no BKey account and makes no request; `npx @bkey/doc-verify signed.pdf --original original.pdf` runs it from a terminal. The answer is `valid`, `invalid` or `unverifiable`, with a reason code and a list of what was not checked. The format is written up in `specs/doc-sign-proof.md` so the check can be rebuilt independently.
+
 ## `@bkey/sdk` 0.3.0 — unreleased
 
 Published package is still 0.2.0. Ships together with the 0.2.1 notes further down.

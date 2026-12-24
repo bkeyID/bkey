@@ -8,6 +8,30 @@ Every PDF completed through BKey carries an attached file,
 they signed, and their public key. This package reads that proof out of the PDF
 and checks it.
 
+## Run it
+
+```bash
+npx @bkey/doc-verify lease-signed.pdf --original lease.pdf
+```
+
+`lease.pdf` is the document as it was before signing: the file that was sent
+out for signature. The command prints the answer for the file and for each
+signer, then what it checked and what it did not. It needs no account and
+makes no request.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | `valid` |
+| 1 | `invalid` |
+| 2 | `unverifiable` |
+| 64 | Bad usage, or a file that cannot be read |
+
+`--json` prints one JSON object instead. `--online` looks up what the file
+alone cannot settle (see [Using the network](#using-the-network-when-you-choose-to));
+`--api-url <url>` names the BKey API to ask.
+
+## Use it from code
+
 ```ts
 import { readFile } from 'node:fs/promises';
 import { verifyPdf } from '@bkey/doc-verify';
@@ -93,7 +117,9 @@ proof and every signer's request name.
 - **Signed from an email link.** Such a signer has no key. What stands in for
   their signature is BKey's own signed record that someone with access to that
   mailbox typed a name and agreed. Without BKey's published keys they are
-  `unverifiable` (`server_key_required`). With `serverKeys` the record is
+  `unverifiable` (`server_key_required`; `server_key_unusable` when the keys
+  given hold none that could be checked with; `server_key_fetch_failed` when
+  the command's `--online` could not get them). With `serverKeys` the record is
   checked and they can be `valid`, and that `valid` rests on BKey's word, not
   on anything of the signer's. `signer.assurance` is `email_link` for them.
 - **Proofs before version 2** hold no signature that can be checked from the
@@ -140,6 +166,41 @@ It renders nothing and runs nothing. The file size (64 MiB), the proof size
 (`pdf_malformed`); an encrypted one, or one past a bound, is `unverifiable`.
 Two attached files that could each be the proof are refused
 (`proof_ambiguous`), because other readers would not agree on which to pick.
+
+The reader is stricter than the PDF readers people use, on purpose: where a
+file could be read two ways it is refused, never guessed at. A dictionary with
+one key twice, an object listed twice in one cross-reference section, a
+`stream` keyword without its line end, or a stream that does not end where its
+length says, is `pdf_malformed`. A file with both a cross-reference table and
+a cross-reference stream for one revision is `pdf_unsupported`.
+
+The text a signer signed is checked the same way: line for line against the
+text the server writes, eleven lines in order. A text with those lines
+somewhere inside it, signed for another purpose, is `request_mismatch`. Two
+signer entries holding the same signature are `signer_duplicate`. A signature
+must be spelled exactly as the server writes it (standard base64, padded): one
+spelled another way is `bad_signature`, so the same signature cannot be shown
+twice looking different.
+
+If this package itself fails, the answer is `unverifiable` (`internal_error`):
+its own failure is never a finding about the document.
+
+The command-line tool replaces every control and formatting character in what
+it prints (names, answers, DIDs, the file name) with `?`, and writes them as
+`\uXXXX` in `--json`.
+
+## Checking it yourself
+
+You do not have to trust this package either. [`specs/doc-sign-proof.md`](../../../specs/doc-sign-proof.md)
+describes the proof, the text a signer signs, the hashes and every check on
+this page, in enough detail to build the checker again in another language.
+The field-value hash has shared test vectors in
+[`test/fixtures`](./test/fixtures); they are a byte-for-byte copy of the BKey
+server's, and `test/fixtures/SOURCE.json` records the commit they came from.
+
+A quick check by hand, with nothing but standard tools: open the PDF's
+attachments in any PDF reader, save `bkey-sign-proof.json`, and compare
+`documentHash` in it with `shasum -a 256 lease.pdf`.
 
 ## Requirements
 
