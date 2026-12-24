@@ -117,7 +117,8 @@ export async function checkGuestAttestation(input: {
     refusedByAKey = true;
   }
   if (!verified) return refusedByAKey ? bad : { ok: false, failure: 'key_unusable' };
-  const email = typeof input.signerEmail === 'string' ? input.signerEmail : null;
+  // As the server does, an empty address is no address: it is not compared.
+  const email = typeof input.signerEmail === 'string' && input.signerEmail !== '' ? input.signerEmail : null;
   if (
     payload.signingRequestBundleId !== input.envelopeId ||
     payload.signerId !== input.signerId ||
