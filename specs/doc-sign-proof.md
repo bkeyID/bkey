@@ -103,6 +103,34 @@ from the file.
 This signer has no key. `attestationJws` is BKey's own signed record that
 someone with access to that mailbox typed that name and agreed.
 
+### A signer the sender vouched for
+
+Written from `bkey-id-backend` pull request 1158 at commit `c432b425` (with
+1155 and 1156 under it), not yet on that repository's default branch when
+this was written.
+
+```json
+{
+  "assurance": "embedded_sender_vouched",
+  "signerId": "<row id>",
+  "signerDid": null,
+  "signerEmail": "<the address the sender named; may be absent>",
+  "typedName": "<the name they typed>",
+  "identifiedBy": "<the sender's name>",
+  "identityStatement": "Identified by <the sender's name>, not by BKey",
+  "signatureType": "BKeyGuestEmbedded2026",
+  "attestationJws": "<compact JWS>",
+  "verificationKeyUrl": "https://api.bkey.id/v1/approvals/server-jwks.json",
+  "signedAt": "<ISO time>"
+}
+```
+
+This signer opened a link that the sender's own product showed them, typed
+their name and agreed. They have no key, and nobody showed control of the
+address: it is only what the sender named. The sender vouches for who signed.
+BKey did not check. Section 8.1 says how to check the record and how to
+report the signer.
+
 ## 3. Checking a signer who has a key
 
 All of these must hold. The server's rule is `checkProofSigner` in
@@ -319,12 +347,47 @@ not "forged".
 
 A pass here means BKey says so. It is not a signature of the signer's.
 
+### 8.1 Checking a signer the sender vouched for
+
+The same check, on a record of another kind. The protected header is
+`{"alg":"RS256","kid":"<key id>","typ":"bkey-docsign-embedded+jws"}`. After
+the signature verifies, the payload must have `method` equal to
+`embedded_sender_vouched`, a non-empty string `vouchedBy` (the sender, by the
+name the signer was shown), and everything section 8 requires of the
+envelope, the signer entry, the document hash, `typedName`, `signedAt` and
+`signerEmailSha256`.
+
+**The two kinds never pass for each other.** Which kind to check is decided
+by the entry's `assurance`, and the record must be of that kind twice over:
+by `typ` and by `method`. An entry that says `email_link` over a record whose
+`typ` is `bkey-docsign-embedded+jws` fails, and so does the reverse; a record
+with one kind's `typ` and the other's `method` fails. Otherwise a signer
+nobody identified could be shown as one who controlled a mailbox.
+
+The entry repeats the sender as `identifiedBy` and `identityStatement`. Both
+are unsigned. Take the sender from `vouchedBy` in the record, and refuse an
+entry whose `identifiedBy` is not `vouchedBy`, or whose `identityStatement` is
+not `Identified by <vouchedBy>, not by BKey`. (The server's own check does
+not compare them; `@bkey/doc-verify` does.)
+
+**How to report one.** In the words `Identified by <sender>, not by BKey`,
+wherever the signer is shown, whether or not the record checked. Never as an
+email-link signer, never as verified by BKey, and never without those words
+beside a signer who showed a key or a mailbox. A pass means: BKey's record
+says someone opened that link, typed that name and agreed, and the sender
+vouches for who it was.
+
+**An `assurance` a checker does not know is not a pass.** It must not be
+checked as one of the kinds it does know: a checker written before this kind
+existed reports such a signer as one it cannot check.
+
 ## 9. What no check of the file can show
 
 - That the pages of the signed PDF are the document that was signed (see
   `documentHash` above). Compare the original file's SHA-256 with
   `documentHash`.
-- Who a signer is, beyond the DID or the mailbox.
+- Who a signer is, beyond the DID or the mailbox. For a signer the sender
+  vouched for there is neither: only the sender's word.
 - That everyone asked to sign did: the proof lists those who signed.
 - When a signature was made: `signedAt` and `created` are not signed.
 - Whether a key was later replaced or revoked, for a DID named after its key.
