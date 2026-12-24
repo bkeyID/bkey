@@ -15,7 +15,7 @@
  * taking BKey's word for it.
  */
 
-import { checkGuestAttestation } from './attestation.js';
+import { checkGuestAttestation, type AttestationMethod } from './attestation.js';
 import { asBytes, base64Bytes, base64Text, sha256Hex, toHex, utf8Bytes } from './bytes.js';
 import { canonicalSha256Hex } from './canonical.js';
 import { extractProof } from './extract.js';
@@ -75,6 +75,14 @@ const ALWAYS_NOT_CHECKED: CheckNote[] = [
     text: 'The stamps drawn on the pages, and the proof\'s per-stamp "signatures" list.',
   },
 ];
+
+/** The assurances of a signer who holds no key: BKey's signed record stands in for a signature. */
+const RECORD_METHODS: readonly unknown[] = ['email_link', 'embedded_sender_vouched'] satisfies AttestationMethod[];
+
+/** Who identified a signer the sender vouched for, in the words every BKey record uses. */
+export function identityStatement(sender: string | null): string {
+  return `Identified by ${sender ?? 'the sender'}, not by BKey`;
+}
 
 /** What the text a signer signs says, line by line. */
 interface SignedText {
@@ -417,18 +425,32 @@ async function checkSigner(
     fields: [],
   } satisfies Partial<SignerResult>;
 
-  if (entry.assurance === 'email_link') {
+  if (RECORD_METHODS.includes(entry.assurance)) {
+    const method = entry.assurance as AttestationMethod;
+    const vouched = method === 'embedded_sender_vouched';
     // BKey's record names no DID or key for this signer, and the entry's DID,
     // key and time are unsigned: a forged PDF could put anything there. Show
     // none; a valid record gives the time.
-    const guest = { ...base, signerDid: null, verificationMethod: null, signedAt: null };
+    //
+    // A signer the sender vouched for says so from the first line, whatever
+    // comes of the checks. Who the sender is, is in the record: the entry's
+    // own `identifiedBy` is unsigned and is never shown.
+    const guest = {
+      ...base,
+      signerDid: null,
+      verificationMethod: null,
+      signedAt: null,
+      ...(vouched ? { identifiedBy: null, identityStatement: identityStatement(null) } : {}),
+    };
     if (!options.serverKeys) {
       return {
         ...guest,
         ...finding(
           'unverifiable',
           'server_key_required',
-          "This signer signed from a link sent to their email address and holds no key. What stands in for their signature is BKey's own signed record, which can only be checked with BKey's published key. No serverKeys were given.",
+          vouched
+            ? "This signer signed from a link the sender's own product showed them and holds no key. What stands in for their signature is BKey's own signed record, which can only be checked with BKey's published key. No serverKeys were given."
+            : "This signer signed from a link sent to their email address and holds no key. What stands in for their signature is BKey's own signed record, which can only be checked with BKey's published key. No serverKeys were given.",
         ),
       };
     }
@@ -439,15 +461,32 @@ async function checkSigner(
       signerId: base.signerId,
       documentHash: proof.documentHash,
       signerEmail: entry.signerEmail,
+      method,
     });
     if (!attested.ok) {
       const explained: Record<typeof attested.failure, Finding> = {
         key_not_found: finding('unverifiable', 'server_key_not_found', "BKey's record of this signing was signed with a key that is not among the serverKeys given."),
         key_unusable: finding('unverifiable', 'server_key_unusable', "BKey's record of this signing could not be checked: the serverKeys given hold its key id, but no key under it that this runtime could use (an RSA key of 2048 bits or more, and WebCrypto to check with)."),
-        bad_attestation: finding('invalid', 'bad_attestation', "BKey's record of this signing is missing, or its signature does not verify."),
-        attestation_mismatch: finding('invalid', 'attestation_mismatch', "BKey's record of this signing names another envelope, signer or document."),
+        bad_attestation: finding('invalid', 'bad_attestation', "BKey's record of this signing is missing, its signature does not verify, or it is not a record of the kind this entry says it is."),
+        attestation_mismatch: finding('invalid', 'attestation_mismatch', "BKey's record of this signing names another envelope, signer, document or way of signing, or does not say who vouches for the signer."),
       };
       return { ...guest, ...explained[attested.failure] };
+    }
+    let sender: { identifiedBy: string; identityStatement: string } | undefined;
+    if (vouched) {
+      const identifiedBy = attested.payload.vouchedBy as string;
+      sender = { identifiedBy, identityStatement: identityStatement(identifiedBy) };
+      // The entry repeats both, unsigned. An entry that names another sender
+      // than the record is not an honest account of it.
+      if (
+        (entry.identifiedBy !== undefined && entry.identifiedBy !== sender.identifiedBy) ||
+        (entry.identityStatement !== undefined && entry.identityStatement !== sender.identityStatement)
+      ) {
+        return {
+          ...guest,
+          ...finding('invalid', 'attestation_mismatch', "This entry names another sender as having identified the signer than BKey's record of the signing does."),
+        };
+      }
     }
     const fields = fieldValuesHold(entry, attested.payload.fieldValuesHash, undefined);
     if (!fields) {
@@ -462,11 +501,13 @@ async function checkSigner(
       status: 'valid',
       signedAt: attested.payload.signedAt as string,
       typedName: attested.payload.typedName as string,
+      ...sender,
       fields,
     };
   }
   // An entry with no `assurance` is from before email-link signing existed:
-  // every signer then signed with their own key.
+  // every signer then signed with their own key. Any other kind is one this
+  // package does not know: it is never checked as one of the kinds it does.
   if (entry.assurance !== 'device_key' && entry.assurance !== undefined) {
     return {
       ...base,
@@ -684,6 +725,20 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
         text: "That a group member who signed from an email link signed under the group's rule. BKey's record of such a signing does not name the group, its threshold or its size; only a member who signed with their own key signed those.",
       });
     }
+  }
+  if (signers.some((s) => s.assurance === 'embedded_sender_vouched')) {
+    if (signers.some((s) => s.assurance === 'embedded_sender_vouched' && s.status === 'valid')) {
+      checked.push({
+        code: 'sender_vouched_attestation',
+        text: "For each signer the sender vouched for: BKey's signed record of the signing, with the serverKeys given; that it is a record of that kind and no other, names who vouches, and names this envelope, signer entry and document hash.",
+      });
+    }
+    // Said whether or not the record checked: what such a signer is does not
+    // depend on it.
+    notChecked.push({
+      code: 'sender_vouched_signer',
+      text: 'Who a signer identified by the sender is. BKey did not identify them: the sender\'s own product handed them the signing link, and nobody showed control of a mailbox or of a key. "valid" for them means only that BKey\'s record says someone opened that link, typed that name and agreed, and names the sender who vouches for who it was. It rests on the sender\'s word for the person, and on BKey\'s word and the serverKeys you supplied for the record. Any email address shown for them is one the sender named.',
+    });
   }
   if (signers.some((s) => s.keyBinding === 'self_certifying')) {
     notChecked.push({

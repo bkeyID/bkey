@@ -55,7 +55,7 @@ export type ReasonCode =
   | 'did_not_found'
   /** The DID's document does not list this key for assertions today. */
   | 'key_not_listed'
-  /** A signer who signed from an email link: checking BKey's record of it needs BKey's key. */
+  /** A signer with no key (email link, or a link from the sender): checking BKey's record of it needs BKey's key. */
   | 'server_key_required'
   /** Set by the command-line tool: `--online` asked for BKey's keys and the request failed. */
   | 'server_key_fetch_failed'
@@ -63,9 +63,17 @@ export type ReasonCode =
   | 'server_key_not_found'
   /** Keys with the record's key id were given, but none this runtime could check with. */
   | 'server_key_unusable'
-  /** Email-link signer: BKey's record is missing, or its signature does not verify. */
+  /**
+   * A signer with no key: BKey's record is missing, its signature does not
+   * verify, or it is a record of another kind than the entry says (an
+   * email-link record for a sender-vouched signer, or the reverse).
+   */
   | 'bad_attestation'
-  /** Email-link signer: BKey's record names another envelope, signer or document. */
+  /**
+   * A signer with no key: BKey's record names another envelope, signer,
+   * document or way of signing; or, for a sender-vouched signer, names nobody
+   * who vouches, or another sender than the entry does.
+   */
   | 'attestation_mismatch'
   /** A way of signing this package does not know. */
   | 'assurance_unknown'
@@ -133,7 +141,8 @@ export interface VerifyOptions extends ExtractOptions {
   resolveDid?: DidResolver;
   /**
    * BKey's published keys, for a signer who signed from an email link and so
-   * has no key of their own. Get them from BKey yourself (`fetchBkeyServerKeys`
+   * has no key of their own, and for one the sender vouched for
+   * (`embedded_sender_vouched`). Get them from BKey yourself (`fetchBkeyServerKeys`
    * in `@bkey/doc-verify/network`); the URL a proof names for them is part of
    * the file being checked and is never used.
    */
@@ -157,7 +166,12 @@ export interface SignerResult extends Finding {
   /** Position in the proof's `signers` list. */
   index: number;
   signerId: string;
-  /** `device_key`, `email_link`, or whatever else the proof says. */
+  /**
+   * `device_key`, `email_link`, `embedded_sender_vouched`, or whatever else
+   * the proof says. The three are not one scale to be read loosely:
+   * `embedded_sender_vouched` means nobody showed control of a key or of a
+   * mailbox, and the sender alone says who signed. See `identityStatement`.
+   */
   assurance: string | null;
   /** Device-key signers only; null for an email-link signer, whose record names no DID. */
   signerDid: string | null;
@@ -170,10 +184,25 @@ export interface SignerResult extends Finding {
    */
   signedAt: string | null;
   /**
-   * Email-link signers only: the name they typed, from BKey's signed record.
-   * Null until that record has been checked.
+   * Signers with no key only (email link, or a link from the sender): the
+   * name they typed, from BKey's signed record. Null until that record has
+   * been checked.
    */
   typedName: string | null;
+  /**
+   * Present only for a signer who signed from a link the sender's own product
+   * showed them (`assurance` `embedded_sender_vouched`): the sender who
+   * vouches for who they were, by the name in BKey's signed record. Null
+   * until that record has been checked. BKey did not identify this signer.
+   */
+  identifiedBy?: string | null;
+  /**
+   * Present only for such a signer, whatever their `status`: "Identified by
+   * <sender>, not by BKey", or "Identified by the sender, not by BKey" until
+   * the record that names the sender has been checked. Show it wherever the
+   * signer is shown.
+   */
+  identityStatement?: string;
   /**
    * How the key was tied to the DID: it is the key the DID is named after
    * (`self_certifying`), or the DID's document lists it today (`resolved`).

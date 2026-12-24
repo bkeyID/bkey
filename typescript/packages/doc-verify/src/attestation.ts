@@ -5,6 +5,26 @@ import { base64Bytes, sha256Hex, utf8Bytes, utf8Text } from './bytes.js';
 /** Protected-header `typ` of BKey's record of an email-link signing. */
 export const GUEST_ATTESTATION_TYP = 'bkey-docsign-guest+jws';
 
+/**
+ * Protected-header `typ` of BKey's record of a signing through an embedded
+ * link: one the sender's own product showed the signer. A `typ` of its own,
+ * so that such a record can never be checked as an email-link one.
+ */
+export const EMBEDDED_ATTESTATION_TYP = 'bkey-docsign-embedded+jws';
+
+/**
+ * How a signer with no key was reached, as BKey's record says it.
+ * `email_link`: the link went to their address, so someone with access to
+ * that mailbox signed. `embedded_sender_vouched`: the sender's product handed
+ * them the link; the sender vouches for who they were and BKey did not check.
+ */
+export type AttestationMethod = 'email_link' | 'embedded_sender_vouched';
+
+const TYP_OF_METHOD: Record<AttestationMethod, string> = {
+  email_link: GUEST_ATTESTATION_TYP,
+  embedded_sender_vouched: EMBEDDED_ATTESTATION_TYP,
+};
+
 /** A public key from BKey's published key set (a JWKS `keys` entry). */
 export interface ServerKey {
   kty: string;
@@ -44,11 +64,17 @@ function jsonPart(part: string): Record<string, unknown> | null {
 }
 
 /**
- * Check BKey's signed record that someone signed from a link sent to their
- * email address: a compact JWS, RS256, `typ` `bkey-docsign-guest+jws`, signed
- * with a key from BKey's published key set. Then check that it names this
- * envelope, this signer entry and this document. The rule is the server's
- * (bkey-id-backend src/modules/doc-signing/guest.ts `checkGuestAttestation`).
+ * Check BKey's signed record that someone with no key signed from a link: a
+ * compact JWS, RS256, signed with a key from BKey's published key set. Then
+ * check that it names this envelope, this signer entry and this document.
+ * The rule is the server's (bkey-id-backend src/modules/doc-signing/guest.ts
+ * `checkGuestAttestation`).
+ *
+ * `method` is the kind of record the proof entry says it holds (an email
+ * link when absent). The record must be of that kind twice over: by its
+ * `typ` (`bkey-docsign-guest+jws` or `bkey-docsign-embedded+jws`) and by the
+ * `method` in its payload. Neither kind passes as the other. A record of an
+ * embedded signing must also name who vouches: a non-empty `vouchedBy`.
  *
  * `keys` must come from somewhere you trust to be BKey. The proof names a
  * URL for them; that URL is part of the file being checked and is never
@@ -62,7 +88,10 @@ export async function checkGuestAttestation(input: {
   documentHash: string;
   /** The address in the proof entry, if it has one: the record must name it. */
   signerEmail?: unknown;
+  /** The kind of record the entry says it holds. Absent: an email link. */
+  method?: AttestationMethod;
 }): Promise<AttestationCheck> {
+  const method = input.method ?? 'email_link';
   const bad: AttestationCheck = { ok: false, failure: 'bad_attestation' };
   if (typeof input.jws !== 'string') return bad;
   const parts = input.jws.split('.');
@@ -72,7 +101,7 @@ export async function checkGuestAttestation(input: {
   if (
     !header ||
     header.alg !== 'RS256' ||
-    header.typ !== GUEST_ATTESTATION_TYP ||
+    header.typ !== TYP_OF_METHOD[method] ||
     typeof header.kid !== 'string' ||
     header.kid === '' ||
     header.crit !== undefined
@@ -123,7 +152,9 @@ export async function checkGuestAttestation(input: {
     payload.signingRequestBundleId !== input.envelopeId ||
     payload.signerId !== input.signerId ||
     payload.documentHash !== input.documentHash ||
-    payload.method !== 'email_link' ||
+    payload.method !== method ||
+    (method === 'embedded_sender_vouched' &&
+      (typeof payload.vouchedBy !== 'string' || payload.vouchedBy === '')) ||
     typeof payload.signerEmailSha256 !== 'string' ||
     (email !== null &&
       payload.signerEmailSha256 !== sha256Hex(utf8Bytes(email.trim().toLowerCase()))) ||

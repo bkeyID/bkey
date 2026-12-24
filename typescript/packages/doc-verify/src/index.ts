@@ -39,7 +39,12 @@ export type {
   VerifyOptions,
   VerifyResult,
 } from './types.js';
-export { verifyPdf, verifyProof } from './verify.js';
-export { GUEST_ATTESTATION_TYP, type ServerKey } from './attestation.js';
+export { identityStatement, verifyPdf, verifyProof } from './verify.js';
+export {
+  EMBEDDED_ATTESTATION_TYP,
+  GUEST_ATTESTATION_TYP,
+  type AttestationMethod,
+  type ServerKey,
+} from './attestation.js';
 export { exitCodeFor, formatResult, jsonLine, printable, signerLabel } from './format.js';
 export { groupSummary } from './groups.js';

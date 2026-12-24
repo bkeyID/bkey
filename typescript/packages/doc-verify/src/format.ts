@@ -15,13 +15,19 @@ function answer(field: SignedField): string {
   return `${label}: ${typeof field.value === 'string' && field.value !== '' ? field.value : '(left blank)'}`;
 }
 
+/** A signer the sender vouched for: said beside their name, on every line that names them. */
+const vouchedFor = (signer: SignerResult) => signer.identityStatement !== undefined;
+
+const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
+
 /** How a signer is named in a line of text: by what was checked, never by an unsigned name. */
 export function signerLabel(signer: SignerResult): string {
-  return signer.assurance === 'email_link'
-    ? `${signer.typedName ?? 'A signer'} (signed from an email link)`
-    : (signer.signerDid ?? `signer ${signer.signerId}`);
+  return vouchedFor(signer)
+    ? `${signer.typedName ?? 'A signer'} (${lowerFirst(signer.identityStatement!)})`
+    : signer.assurance === 'email_link'
+      ? `${signer.typedName ?? 'A signer'} (signed from an email link)`
+      : (signer.signerDid ?? `signer ${signer.signerId}`);
 }
-
 const OUTCOME: Record<GroupOutcome, string> = {
   not_needed: 'not needed',
   declined: 'declined',
@@ -54,6 +60,12 @@ function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[]
   } else if (signer.assurance === 'email_link' && signer.status === 'valid') {
     lines.push("     BKey's signed record of the signing checks. This signer has no key of their own.");
   }
+  if (vouchedFor(signer)) {
+    if (signer.status === 'valid') lines.push("     BKey's signed record of the signing checks. This signer has no key of their own.");
+    lines.push(
+      "     The sender's own product gave this signer the link. The sender vouches for who they were; BKey did not check, and nobody showed control of a mailbox or of a key.",
+    );
+  }
   const group = groups.find((g) => g.groupId === signer.groupId);
   if (group) lines.push(`     One of the signer group ${group.name}: any ${group.threshold} of its ${group.size} members had to sign.`);
   for (const field of signer.fields) lines.push(`     ${answer(field)}`);
@@ -68,6 +80,11 @@ function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[]
 export function formatResult(result: VerifyResult, name = 'This PDF'): string[] {
   const lines = [`${name}: ${WORD[result.status]}${result.reason ? ` (${result.reason})` : ''}`];
   if (result.detail) lines.push(`  ${result.detail}`);
+  const vouched = result.signers.filter(vouchedFor).length;
+  if (vouched > 0) {
+    // Under the answer itself, so "VALID" is never read without it.
+    lines.push(`  ${vouched} of the ${result.signers.length} ${result.signers.length === 1 ? 'signer' : 'signers'} ${vouched === 1 ? 'was' : 'were'} identified by the sender, not by BKey.`);
+  }
   if (result.proof) {
     lines.push(
       '',

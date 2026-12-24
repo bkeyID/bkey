@@ -170,6 +170,22 @@ group: BKey's record of that signing does not carry the rule. Both are in
   the command's `--online` could not get them). With `serverKeys` the record is
   checked and they can be `valid`, and that `valid` rests on BKey's word, not
   on anything of the signer's. `signer.assurance` is `email_link` for them.
+- **Identified by the sender, not by BKey.** A signer who signed from a link
+  the sender's own product showed them (`signer.assurance` is
+  `embedded_sender_vouched`). They have no key and showed control of no
+  mailbox: the sender vouches for who they were, and BKey did not check. Like
+  an email-link signer they need `serverKeys`, and BKey's record of the
+  signing is then checked as a record of that kind and no other. `valid` for
+  them means that record checks. It does not mean anyone identified them.
+  Every form of the result says so: `signer.identityStatement` is
+  `Identified by <sender>, not by BKey` (the sender's name is
+  `signer.identifiedBy`, taken from BKey's signed record, never from the
+  unsigned entry), the text output puts it beside the signer's name and under
+  the overall answer, and `result.notChecked` has `sender_vouched_signer`.
+  Show `identityStatement` wherever you show such a signer; do not list them
+  with signers who showed a key or a mailbox as if they were the same.
+- **A way of signing this package does not know** is `unverifiable`
+  (`assurance_unknown`). It is never checked as one of the kinds it does know.
 - **Proofs before version 2** hold no signature that can be checked from the
   file: `unverifiable` (`proof_version_unsupported`). So is any version this
   package does not know.
@@ -186,7 +202,7 @@ import { fetchBkeyServerKeys, httpsDidResolver } from '@bkey/doc-verify/network'
 const result = await verifyPdf(pdf, {
   original,
   resolveDid: httpsDidResolver(), // did:bkey from api.bkey.id, did:web from its own host
-  serverKeys: await fetchBkeyServerKeys(), // only needed for email-link signers
+  serverKeys: await fetchBkeyServerKeys(), // only needed for signers with no key of their own
 });
 ```
 
