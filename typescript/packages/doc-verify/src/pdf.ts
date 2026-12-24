@@ -14,6 +14,14 @@
  * bound is reported as such, not parsed further. A damaged cross-reference
  * table is an error, never "repaired" by scanning the file for objects: two
  * readers that repair differently would see two different documents.
+ *
+ * For the same reason this reader is stricter than the PDF readers people
+ * use, and never guesses. Where a file can be read two ways it is refused:
+ * a dictionary with one key twice, one object number listed twice in a
+ * cross-reference section, a `stream` keyword without the line end the
+ * format requires, a stream whose /Length does not end at `endstream`, a
+ * file with both a cross-reference table and a stream for the same revision
+ * (/XRefStm), two attachments that could each be the one asked for.
  */
 
 const MAX_XREF_SECTIONS = 64;
@@ -25,6 +33,7 @@ const MAX_COLLECTION = 65_536;
 const MAX_TREE_NODES = 2_000;
 const MAX_INFLATED_TOTAL = 64 * 1024 * 1024;
 const MAX_OBJECT_STREAM = 16 * 1024 * 1024;
+const MAX_PREDICTOR_COLUMNS = 64;
 
 export type PdfFailure = 'malformed' | 'unsupported' | 'limit' | 'ambiguous';
 
@@ -154,7 +163,9 @@ class Lexer {
     if (c === 0x5b) return this.array(depth);
     if ((c >= 0x30 && c <= 0x39) || c === 0x2b || c === 0x2d || c === 0x2e) return this.number();
     for (const [word, value] of [['true', true], ['false', false], ['null', null]] as const) {
-      if (this.startsWith(word)) {
+      // "nullstream" or "truex" is not the keyword followed by something.
+      const end = this.buf[this.pos + word.length];
+      if (this.startsWith(word) && (end === undefined || isSpace(end) || isDelimiter(end))) {
         this.pos += word.length;
         return value;
       }
@@ -374,10 +385,13 @@ async function inflate(data: Uint8Array, limit: number): Promise<Uint8Array> {
 
 /** Undo a PNG predictor (PDF /Predictor 10 to 15) over rows of `columns` bytes. */
 function unpredict(data: Uint8Array, columns: number): Uint8Array {
-  const row = columns + 1;
-  if (columns < 1 || columns > 64 || data.length % row !== 0) {
-    throw malformed('a predicted stream has the wrong size');
+  if (!Number.isInteger(columns) || columns < 1) throw malformed('a predicted stream has a bad /Columns');
+  // Wide rows are a valid PDF this reader does not undo, not a damaged one.
+  if (columns > MAX_PREDICTOR_COLUMNS) {
+    throw new PdfError('unsupported', 'a stream uses a predictor with rows this reader does not undo');
   }
+  const row = columns + 1;
+  if (data.length % row !== 0) throw malformed('a predicted stream has the wrong size');
   const out = new Uint8Array((data.length / row) * columns);
   for (let r = 0; r * row < data.length; r += 1) {
     const filter = data[r * row]!;
@@ -422,11 +436,17 @@ class PdfFile {
     return new Lexer(buf, pos, this.budget);
   }
 
-  private setEntry(num: number, entry: XrefEntry): void {
+  /** `inSection` holds the object numbers the section being read has listed so far. */
+  private setEntry(num: number, entry: XrefEntry, inSection: Set<number>): void {
     this.entries += 1;
     if (this.entries > MAX_XREF_ENTRIES) {
       throw new PdfError('limit', 'the PDF has too many cross-reference entries');
     }
+    // One section listing a number twice: readers differ in which they keep.
+    if (inSection.has(num)) {
+      throw malformed(`a cross-reference section lists object ${num} twice`);
+    }
+    inSection.add(num);
     // Sections are read newest first: the first entry seen for a number wins.
     if (!this.xref.has(num)) this.xref.set(num, entry);
   }
@@ -454,8 +474,12 @@ class PdfFile {
       }
       const dict = await this.section(next);
       this.trailer ??= dict;
-      const hybrid = dict.get('XRefStm');
-      if (typeof hybrid === 'number') await this.section(hybrid);
+      // A table with a cross-reference stream beside it (a "hybrid" file)
+      // shows old and new readers different objects by design, and new
+      // readers differ in how they combine the two.
+      if (dict.get('XRefStm') !== undefined) {
+        throw new PdfError('unsupported', 'the PDF has a cross-reference table and a stream for one revision (/XRefStm)');
+      }
       const prev = dict.get('Prev');
       next = typeof prev === 'number' ? prev : undefined;
     }
@@ -467,6 +491,7 @@ class PdfFile {
     lex.skipSpace();
     if (!lex.startsWith('xref')) return this.xrefStream(lex);
     lex.keyword('xref');
+    const listed = new Set<number>();
     for (;;) {
       lex.skipSpace();
       if (lex.startsWith('trailer')) break;
@@ -478,8 +503,8 @@ class PdfFile {
         lex.skipSpace();
         const flag = this.buf[lex.pos];
         lex.pos += 1;
-        if (flag === 0x6e) this.setEntry(first + i, { kind: 'offset', offset: entryOffset });
-        else if (flag === 0x66) this.setEntry(first + i, { kind: 'free' });
+        if (flag === 0x6e) this.setEntry(first + i, { kind: 'offset', offset: entryOffset }, listed);
+        else if (flag === 0x66) this.setEntry(first + i, { kind: 'free' }, listed);
         else throw malformed('a cross-reference entry is neither in use nor free');
       }
     }
@@ -514,6 +539,7 @@ class PdfFile {
       throw malformed('a cross-reference stream has a bad /Index');
     }
     const width = w0 + w1 + w2;
+    const listed = new Set<number>();
     let at = 0;
     const field = (bytes: number, fallback: number) => {
       if (bytes === 0) return fallback;
@@ -533,11 +559,11 @@ class PdfFile {
         const kind = field(w0, 1);
         const second = field(w1, 0);
         const third = field(w2, 0);
-        if (kind === 0) this.setEntry(first + n, { kind: 'free' });
-        else if (kind === 1) this.setEntry(first + n, { kind: 'offset', offset: second });
-        else if (kind === 2) this.setEntry(first + n, { kind: 'packed', stream: second, index: third });
+        if (kind === 0) this.setEntry(first + n, { kind: 'free' }, listed);
+        else if (kind === 1) this.setEntry(first + n, { kind: 'offset', offset: second }, listed);
+        else if (kind === 2) this.setEntry(first + n, { kind: 'packed', stream: second, index: third }, listed);
         // Any other kind is reserved: the object reads as null.
-        else this.setEntry(first + n, { kind: 'free' });
+        else this.setEntry(first + n, { kind: 'free' }, listed);
       }
     }
     return dict;
@@ -556,8 +582,12 @@ class PdfFile {
     lex.skipSpace();
     if (!lex.startsWith('stream')) return value;
     lex.pos += 6;
-    if (this.buf[lex.pos] === 13) lex.pos += 1;
-    if (this.buf[lex.pos] === 10) lex.pos += 1;
+    // The format requires CR LF or LF here, and says a lone CR is not one.
+    // A reader that takes anything else starts the data a byte off from a
+    // reader that does not, or sees a stream where the other sees none.
+    if (lex.buf[lex.pos] === 13 && lex.buf[lex.pos + 1] === 10) lex.pos += 2;
+    else if (lex.buf[lex.pos] === 10) lex.pos += 1;
+    else throw malformed(`"stream" at byte ${lex.pos - 6} is not followed by a line end`);
     return new PdfStream(value, lex.pos);
   }
 
@@ -623,6 +653,18 @@ class PdfFile {
     }
     if (stream.start + length > this.buf.length) throw malformed('a stream runs past the end of the file');
     const raw = this.buf.subarray(stream.start, stream.start + length);
+    // A reader that goes by /Length and one that looks for "endstream" must
+    // find the same bytes: the keyword follows the data, after at most one
+    // line end.
+    let end = stream.start + length;
+    if (this.buf[end] === 13 && this.buf[end + 1] === 10) end += 2;
+    else if (this.buf[end] === 13 || this.buf[end] === 10) end += 1;
+    const word = 'endstream';
+    for (let i = 0; i < word.length; i += 1) {
+      if (this.buf[end + i] !== word.charCodeAt(i)) {
+        throw malformed('a stream does not end where its /Length says');
+      }
+    }
     let filter = await this.resolve(stream.dict.get('Filter'));
     let parms = await this.resolve(stream.dict.get('DecodeParms'));
     if (Array.isArray(filter)) {
@@ -698,7 +740,9 @@ export async function readAttachment(
     const tree = names instanceof PdfDict ? await file.resolve(names.get('EmbeddedFiles')) : null;
     if (!(tree instanceof PdfDict)) return { ok: true, bytes: null };
 
-    const found: PdfDict[] = [];
+    // A set: one attachment listed twice, or matched by its key and by its
+    // own name, is still one attachment. Two different ones are ambiguous.
+    const found = new Set<PdfDict>();
     const pending: { node: PdfDict; depth: number }[] = [{ node: tree, depth: 0 }];
     let visited = 0;
     while (pending.length > 0) {
@@ -715,7 +759,7 @@ export async function readAttachment(
           if (!(spec instanceof PdfDict)) continue;
           const fileName = pdfText(await file.resolve(spec.get('UF'))) ?? pdfText(await file.resolve(spec.get('F')));
           const base = fileName?.split(/[\\/]/).pop();
-          if (key === name || base === name) found.push(spec);
+          if (key === name || base === name) found.add(spec);
         }
       }
       const kids = await file.resolve(node.get('Kids'));
@@ -726,11 +770,12 @@ export async function readAttachment(
         }
       }
     }
-    if (found.length === 0) return { ok: true, bytes: null };
-    if (found.length > 1) {
-      throw new PdfError('ambiguous', `the PDF has ${found.length} attached files named ${name}`);
+    if (found.size === 0) return { ok: true, bytes: null };
+    if (found.size > 1) {
+      throw new PdfError('ambiguous', `the PDF has ${found.size} attached files named ${name}`);
     }
-    const embedded = await file.resolve(found[0]!.get('EF'));
+    const [only] = found;
+    const embedded = await file.resolve(only!.get('EF'));
     if (!(embedded instanceof PdfDict)) throw malformed('the attached file has no content');
     const plain = embedded.get('F');
     const unicode = embedded.get('UF');

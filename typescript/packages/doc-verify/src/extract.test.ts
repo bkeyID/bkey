@@ -150,6 +150,88 @@ describe('extractProof on files that are not a signed copy', () => {
     expect(await reasonOf(pdf)).toBe('invalid:pdf_malformed');
   });
 
+  it('reads one attachment listed twice, or matched by key and by name, as one', async () => {
+    const spec = `<< /Type /Filespec /F (${PROOF_NAME}) /UF (${PROOF_NAME}) /EF << /F 3 0 R >> >>`;
+    const listed = (names: string, kids = '') =>
+      writePdf([
+        `<< /Type /Catalog /Names << /EmbeddedFiles << /Names [${names}] ${kids} >> >> >>`,
+        spec,
+        streamObject('', json({ pick: 1 })),
+        `<< /Names [(${PROOF_NAME}) 2 0 R] >>`,
+      ]);
+    expect(await extractProof(listed(`(${PROOF_NAME}) 2 0 R`))).toEqual({ ok: true, proof: { pick: 1 } });
+    expect(await extractProof(listed(`(${PROOF_NAME}) 2 0 R (other.json) 2 0 R`))).toEqual({ ok: true, proof: { pick: 1 } });
+    expect(await extractProof(listed(`(${PROOF_NAME}) 2 0 R`, '/Kids [4 0 R]'))).toEqual({ ok: true, proof: { pick: 1 } });
+  });
+
+  describe('refuses what two readers would read two ways', () => {
+    /** A PDF whose proof stream is written out by hand, byte for byte. */
+    const withStream = (object: string) =>
+      writePdf([
+        `<< /Type /Catalog /Names << /EmbeddedFiles << /Names [(${PROOF_NAME}) 2 0 R] >> >> >>`,
+        `<< /Type /Filespec /F (${PROOF_NAME}) /EF << /F 3 0 R >> >>`,
+        object,
+      ]);
+
+    it('a stream keyword without the line end the format requires', async () => {
+      expect(await extractProof(withStream('<< /Length 4 >>\nstream\nnull\nendstream'))).toEqual({ ok: true, proof: null });
+      expect(await extractProof(withStream('<< /Length 4 >>\nstream\r\nnull\r\nendstream'))).toEqual({ ok: true, proof: null });
+      // No line end: a strict reader sees no stream here at all.
+      expect(await reasonOf(withStream('<< /Length 4 >>streamnull\nendstream'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(withStream('<< /Length 4 >>\nstream null\nendstream'))).toBe('invalid:pdf_malformed');
+      // A lone CR is not a line end: readers differ on whether it is data.
+      expect(await reasonOf(withStream('<< /Length 4 >>\nstream\rnull\nendstream'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(withStream('<< /Length 2 >>\nstream\r{}\nendstream'))).toBe('invalid:pdf_malformed');
+    });
+
+    it('a stream whose /Length does not end at endstream', async () => {
+      // By /Length the proof is {"a":1}; by the keyword it is longer.
+      expect(await reasonOf(withStream('<< /Length 7 >>\nstream\n{"a":1}   \nendstream'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(withStream('<< /Length 7 >>\nstream\n{"a":1}\n\nendstream'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(withStream('<< /Length 7 >>\nstream\n{"a":1}'))).toBe('invalid:pdf_malformed');
+      expect(await extractProof(withStream('<< /Length 7 >>\nstream\n{"a":1}endstream'))).toEqual({ ok: true, proof: { a: 1 } });
+    });
+
+    it('true, false or null run into the next word', async () => {
+      const catalog = (extra: string) => writePdf([`<< /Type /Catalog /X ${extra} >>`]);
+      expect(await reasonOf(catalog('[true false null]'))).toBe('invalid:proof_missing');
+      expect(await reasonOf(catalog('[true/A null[]false(x)]'))).toBe('invalid:proof_missing');
+      expect(await reasonOf(catalog('[truefalse]'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(catalog('[null1]'))).toBe('invalid:pdf_malformed');
+      expect(await reasonOf(catalog('[falsenull]'))).toBe('invalid:pdf_malformed');
+    });
+
+    it('a cross-reference section that lists one object twice', async () => {
+      const good = pdfWithAttachments([{ key: PROOF_NAME, data: json({ pick: 1 }) }]);
+      const text = Buffer.from(good).toString('latin1');
+      // Split "1 5" into "1 5" and a second subsection that lists object 5 again.
+      const row = /(\d{10} 00000 n \n)trailer/.exec(text)![1]!;
+      const twice = text.replace('trailer', `5 1\n${row.replace(/^\d{10}/, '0000000009')}trailer`);
+      expect(await reasonOf(Buffer.from(text, 'latin1'))).toBe('ok');
+      expect(await reasonOf(Buffer.from(twice, 'latin1'))).toBe('invalid:pdf_malformed');
+    });
+
+    it('a table with a cross-reference stream beside it (/XRefStm)', async () => {
+      const good = pdfWithAttachments([{ key: PROOF_NAME, data: json({ pick: 1 }) }]);
+      const text = Buffer.from(good).toString('latin1').replace('/Root 1 0 R', '/Root 1 0 R /XRefStm 9');
+      expect(await reasonOf(Buffer.from(text, 'latin1'))).toBe('unverifiable:pdf_unsupported');
+    });
+  });
+
+  it('says a predictor with rows wider than it undoes is not supported, not damaged', async () => {
+    const wide = (columns: number) =>
+      pdfWithAttachments([
+        {
+          key: PROOF_NAME,
+          data: deflateSync(Uint8Array.from([0, ...Buffer.from('{}'.padEnd(columns))])),
+          dict: `/Filter /FlateDecode /DecodeParms << /Predictor 12 /Columns ${columns} >>`,
+        },
+      ]);
+    expect(await extractProof(wide(64))).toEqual({ ok: true, proof: {} });
+    expect(await reasonOf(wide(65))).toBe('unverifiable:pdf_unsupported');
+    expect(await reasonOf(wide(0))).toBe('invalid:pdf_malformed');
+  });
+
   it('says a proof that is not UTF-8 JSON is malformed', async () => {
     expect(await reasonOf(await pdfWithProof(null, { raw: Buffer.from('{"type": ') }))).toBe(
       'invalid:proof_malformed',
