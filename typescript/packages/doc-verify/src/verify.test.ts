@@ -98,7 +98,7 @@ describe('a tampered proof', () => {
     ['the payload was edited', (e) => ({ ...e, payload: { ...e.payload, filename: 'other.pdf' } }), 'payload_mismatch'],
     ['the payload names another envelope', (e) => resign(e, ed25519Key(), (p) => { p.signingRequestBundleId = 'another'; }), 'payload_mismatch'],
     ['the signed text was edited', (e) => ({ ...e, signedMessage: e.signedMessage.replace('Lease', 'Loan') }), 'bad_signature'],
-    ['the signature was edited', (e) => ({ ...e, signatureValue: `A${e.signatureValue.slice(1)}` }), 'bad_signature'],
+    ['the signature was edited', (e) => ({ ...e, signatureValue: `${e.signatureValue[0] === 'A' ? 'B' : 'A'}${e.signatureValue.slice(1)}` }), 'bad_signature'],
     ['the signature is not base64', (e) => ({ ...e, signatureValue: '***' }), 'bad_signature'],
     ['the key was swapped for another', (e) => ({ ...e, publicKeyMultibase: ed25519Key().publicKeyMultibase }), 'bad_signature'],
     ['the signature is missing', (e) => ({ ...e, signatureValue: undefined }), 'no_signature'],
