@@ -260,6 +260,7 @@ describe('a tampered proof', () => {
       const variants = [
         genuine.signatureValue.replace(/=+$/, ''),
         raw.toString('base64url'),
+        `${genuine.signatureValue.slice(0, 4)}-${genuine.signatureValue.slice(4)}`,
         `${genuine.signatureValue}\n`,
         ` ${genuine.signatureValue}`,
         genuine.signatureValue.replace(/=+$/, '*=='),
@@ -267,8 +268,8 @@ describe('a tampered proof', () => {
         // The same bytes with other unused trailing bits.
         genuine.signatureValue.replace(/.==$/, (m) => `${m[0] === 'A' ? 'B' : String.fromCharCode(m.charCodeAt(0) + 1)}==`),
       ];
-      expect(new Set(variants).size).toBe(variants.length);
-      for (const value of variants) {
+      // (Without "+" or "/" in it, the URL-safe spelling is the unpadded one.)
+      for (const value of new Set(variants)) {
         expect(value).not.toBe(genuine.signatureValue);
         expect(brief(await check([spelled(value)])), JSON.stringify(value)).toEqual(['invalid', 'bad_signature', ['invalid:bad_signature']]);
         expect((await check([genuine, spelled(value)])).status, JSON.stringify(value)).toBe('invalid');
