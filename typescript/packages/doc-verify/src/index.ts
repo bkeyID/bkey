@@ -9,3 +9,19 @@ export {
   type ExtractReason,
   type ExtractResult,
 } from './extract.js';
+export {
+  FIELD_TYPES,
+  fieldValuesCanonical,
+  fieldValuesHash,
+  type FieldType,
+  type FieldValue,
+  type FieldValuesInput,
+  type HashedField,
+} from './fields.js';
+export { canonicalSha256Hex, canonicalize } from './canonical.js';
+export {
+  decodeSigningKey,
+  verifyTextSignature,
+  type SigningKey,
+  type SigningKeyType,
+} from './keys.js';
