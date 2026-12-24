@@ -73,6 +73,38 @@ export function base64Bytes(text: string): Uint8Array | null {
   return Uint8Array.from(out);
 }
 
+/** Standard base64 with `=` padding: what Node's `toString('base64')` writes. */
+export function base64Text(bytes: Uint8Array): string {
+  let out = '';
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!;
+    const b = bytes[i + 1];
+    const c = bytes[i + 2];
+    out += BASE64[a >> 2]! + BASE64[((a & 3) << 4) | ((b ?? 0) >> 4)]!;
+    out += b === undefined ? '=' : BASE64[((b & 15) << 2) | ((c ?? 0) >> 6)]!;
+    out += c === undefined ? '=' : BASE64[c & 63]!;
+  }
+  return out;
+}
+
+/**
+ * The bytes of a Uint8Array, another typed array, a DataView or an
+ * ArrayBuffer; null for anything else. Goes by what the value is, not by
+ * `instanceof`: bytes made in another window, worker or vm context are bytes.
+ */
+export function asBytes(value: unknown): Uint8Array | null {
+  if (ArrayBuffer.isView(value)) return new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+  const tag = Object.prototype.toString.call(value);
+  if (tag === '[object ArrayBuffer]' || tag === '[object SharedArrayBuffer]') {
+    try {
+      return new Uint8Array(value as ArrayBuffer);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
 const BASE58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
 const BASE58_VALUE = new Map<string, number>([...BASE58].map((c, i) => [c, i]));
 
