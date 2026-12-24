@@ -83,8 +83,12 @@ export function printable(line: string): string {
  * result holds and nothing in it acts on the screen.
  */
 export function jsonLine(value: unknown, indent?: number): string {
+  // JSON.stringify already escapes a line feed inside a string: one that is
+  // still there is the indentation, and stays.
   return JSON.stringify(value, null, indent).replace(UNSEEN, (char) =>
-    Array.from({ length: char.length }, (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''),
+    char === '\n'
+      ? char
+      : Array.from({ length: char.length }, (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''),
   );
 }
 
