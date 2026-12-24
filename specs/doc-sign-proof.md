@@ -204,9 +204,10 @@ two-byte multicodec prefix and the key:
 `ec 01` is an X25519 key and never signs. The server decodes `signatureValue`
 with Node's `Buffer.from(text, 'base64')`: the standard and the URL-safe
 alphabet are both read, decoding stops at the first `=`, and every other
-character is skipped (by the low byte of each UTF-16 unit). Decode it the same
-way, so the same stored text gives the same bytes; bytes that are not the
-signature do not verify.
+character up to U+00FF is skipped. Decode it the same way, so the same stored
+text gives the same bytes; bytes that are not the signature do not verify.
+Refuse a `signatureValue` with a character above U+00FF: Node reads such text
+differently from one build to the next, and the server never writes one.
 
 ## 6. Canonical JSON
 
