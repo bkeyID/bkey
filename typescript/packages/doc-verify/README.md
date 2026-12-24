@@ -82,17 +82,53 @@ proof and every signer's request name.
 
 `result.notChecked` lists these, as they apply to the file at hand, every time.
 
-## Signers this package cannot check
+## Signers that need more than the file
 
+- **A replaced key.** A signer whose DID is not named after the key they signed
+  with is `unverifiable` (`did_resolution_required`) until you pass a
+  `resolveDid`. If their DID's document no longer lists that key, because they
+  have replaced it or closed their account, they stay `unverifiable`
+  (`key_not_listed`): nothing outside BKey can tell that apart from a key that
+  was never theirs.
 - **Signed from an email link.** Such a signer has no key. What stands in for
   their signature is BKey's own signed record that someone with access to that
-  mailbox signed. Checking it needs BKey's published key, and proves BKey's
-  word, not the signer's: `unverifiable` (`server_key_required`).
-- **A replaced key.** After a signer replaces their key, their DID's document
-  no longer lists the one they signed with: `unverifiable` (`key_not_listed`).
+  mailbox typed a name and agreed. Without BKey's published keys they are
+  `unverifiable` (`server_key_required`). With `serverKeys` the record is
+  checked and they can be `valid`, and that `valid` rests on BKey's word, not
+  on anything of the signer's. `signer.assurance` is `email_link` for them.
 - **Proofs before version 2** hold no signature that can be checked from the
   file: `unverifiable` (`proof_version_unsupported`). So is any version this
   package does not know.
+
+## Using the network, when you choose to
+
+Nothing above makes a request. `@bkey/doc-verify/network` is the only code in
+the package that can, and it runs only if you import it and pass it in:
+
+```ts
+import { verifyPdf } from '@bkey/doc-verify';
+import { fetchBkeyServerKeys, httpsDidResolver } from '@bkey/doc-verify/network';
+
+const result = await verifyPdf(pdf, {
+  original,
+  resolveDid: httpsDidResolver(), // did:bkey from api.bkey.id, did:web from its own host
+  serverKeys: await fetchBkeyServerKeys(), // only needed for email-link signers
+});
+```
+
+Know what that changes:
+
+- `resolveDid` is called only for a signer whose DID is not named after their
+  key. It tells the host you ask which DID you are checking, and for a
+  `did:bkey` DID that host is BKey: for that signer you are taking BKey's word
+  that the key is theirs.
+- `serverKeys` are read from the BKey API URL you name, never from the URL
+  written in the proof, which is part of the file being checked.
+- Both use HTTPS only, send no credentials, follow no redirects, and stop at
+  10 seconds and 256 KiB.
+
+You can also write `resolveDid` yourself, for instance over a cache of DID
+documents you already trust.
 
 ## Hostile files
 

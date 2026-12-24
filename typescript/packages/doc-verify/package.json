@@ -9,6 +9,10 @@
     ".": {
       "import": "./dist/index.js",
       "types": "./dist/index.d.ts"
+    },
+    "./network": {
+      "import": "./dist/network.js",
+      "types": "./dist/network.d.ts"
     }
   },
   "files": [
