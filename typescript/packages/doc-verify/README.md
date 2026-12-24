@@ -8,6 +8,30 @@ Every PDF completed through BKey carries an attached file,
 they signed, and their public key. This package reads that proof out of the PDF
 and checks it.
 
+## Run it
+
+```bash
+npx @bkey/doc-verify lease-signed.pdf --original lease.pdf
+```
+
+`lease.pdf` is the document as it was before signing: the file that was sent
+out for signature. The command prints the answer for the file and for each
+signer, then what it checked and what it did not. It needs no account and
+makes no request.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | `valid` |
+| 1 | `invalid` |
+| 2 | `unverifiable` |
+| 64 | Bad usage, or a file that cannot be read |
+
+`--json` prints one JSON object instead. `--online` looks up what the file
+alone cannot settle (see [Using the network](#using-the-network-when-you-choose-to));
+`--api-url <url>` names the BKey API to ask.
+
+## Use it from code
+
 ```ts
 import { readFile } from 'node:fs/promises';
 import { verifyPdf } from '@bkey/doc-verify';
@@ -140,6 +164,19 @@ It renders nothing and runs nothing. The file size (64 MiB), the proof size
 (`pdf_malformed`); an encrypted one, or one past a bound, is `unverifiable`.
 Two attached files that could each be the proof are refused
 (`proof_ambiguous`), because other readers would not agree on which to pick.
+
+## Checking it yourself
+
+You do not have to trust this package either. [`specs/doc-sign-proof.md`](../../../specs/doc-sign-proof.md)
+describes the proof, the text a signer signs, the hashes and every check on
+this page, in enough detail to build the checker again in another language.
+The field-value hash has shared test vectors in
+[`test/fixtures`](./test/fixtures); they are a byte-for-byte copy of the BKey
+server's, and `test/fixtures/SOURCE.json` records the commit they came from.
+
+A quick check by hand, with nothing but standard tools: open the PDF's
+attachments in any PDF reader, save `bkey-sign-proof.json`, and compare
+`documentHash` in it with `shasum -a 256 lease.pdf`.
 
 ## Requirements
 

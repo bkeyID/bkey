@@ -382,7 +382,8 @@ async function checkSigner(
   return { ...base, status: 'valid', keyBinding: bound.how, fields: checked.fields };
 }
 
-function failed(status: Status, reason: ReasonCode, detail: string): VerifyResult {
+/** The result for a file or proof that could not be checked at all. */
+export function failed(status: Status, reason: ReasonCode, detail: string): VerifyResult {
   return {
     status,
     reason,
