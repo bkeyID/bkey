@@ -39,4 +39,4 @@ export type {
 } from './types.js';
 export { verifyPdf, verifyProof } from './verify.js';
 export { GUEST_ATTESTATION_TYP, type ServerKey } from './attestation.js';
-export { exitCodeFor, formatResult } from './format.js';
+export { exitCodeFor, formatResult, jsonLine, printable } from './format.js';

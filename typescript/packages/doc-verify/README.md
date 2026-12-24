@@ -117,7 +117,9 @@ proof and every signer's request name.
 - **Signed from an email link.** Such a signer has no key. What stands in for
   their signature is BKey's own signed record that someone with access to that
   mailbox typed a name and agreed. Without BKey's published keys they are
-  `unverifiable` (`server_key_required`). With `serverKeys` the record is
+  `unverifiable` (`server_key_required`; `server_key_unusable` when the keys
+  given hold none that could be checked with; `server_key_fetch_failed` when
+  the command's `--online` could not get them). With `serverKeys` the record is
   checked and they can be `valid`, and that `valid` rests on BKey's word, not
   on anything of the signer's. `signer.assurance` is `email_link` for them.
 - **Proofs before version 2** hold no signature that can be checked from the
@@ -164,6 +166,22 @@ It renders nothing and runs nothing. The file size (64 MiB), the proof size
 (`pdf_malformed`); an encrypted one, or one past a bound, is `unverifiable`.
 Two attached files that could each be the proof are refused
 (`proof_ambiguous`), because other readers would not agree on which to pick.
+
+The reader is stricter than the PDF readers people use, on purpose: where a
+file could be read two ways it is refused, never guessed at. A dictionary with
+one key twice, an object listed twice in one cross-reference section, a
+`stream` keyword without its line end, or a stream that does not end where its
+length says, is `pdf_malformed`. A file with both a cross-reference table and
+a cross-reference stream for one revision is `pdf_unsupported`.
+
+The text a signer signed is checked the same way: line for line against the
+text the server writes, eleven lines in order. A text with those lines
+somewhere inside it, signed for another purpose, is `request_mismatch`. Two
+signer entries holding the same signature are `signer_duplicate`.
+
+The command-line tool replaces every control and formatting character in what
+it prints (names, answers, DIDs, the file name) with `?`, and writes them as
+`\uXXXX` in `--json`.
 
 ## Checking it yourself
 

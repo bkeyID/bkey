@@ -87,7 +87,14 @@ export function didDocumentUrl(did: string, bkeyApiUrl: string = BKEY_API_URL): 
     }
     const tail = path.length > 0 ? `${path.map(encodeURIComponent).join('/')}/did.json` : '.well-known/did.json';
     const url = httpsUrl(`https://${host}/${tail}`);
-    if (url.host !== host.toLowerCase()) throw new Error(`not a did:web this resolver can read: ${did}`);
+    // The URL must go to the host the DID names and nowhere else. A port of
+    // 443 written out is the same host. A host the URL parser rewrites any
+    // other way (a name outside ASCII, for one) is refused: this resolver
+    // does not decide which spelling the DID means.
+    const named = host.toLowerCase();
+    if (url.host !== named && `${url.host}:443` !== named) {
+      throw new Error(`not a did:web this resolver can read: ${did}`);
+    }
     return url;
   }
   throw new Error(`no HTTPS resolver for this DID method: ${did.split(':').slice(0, 2).join(':')}`);

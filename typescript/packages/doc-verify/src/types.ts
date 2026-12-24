@@ -37,6 +37,8 @@ export type ReasonCode =
   | 'request_mismatch'
   /** The signed text does not name this payload, or the payload names another envelope or document. */
   | 'payload_mismatch'
+  /** The proof is for another envelope than the `envelopeId` the caller expected. */
+  | 'envelope_mismatch'
   /** The signature does not verify over the signed text with the key in the proof. */
   | 'bad_signature'
   /** The field values shown are not the ones the signer signed. */
@@ -53,8 +55,12 @@ export type ReasonCode =
   | 'key_not_listed'
   /** A signer who signed from an email link: checking BKey's record of it needs BKey's key. */
   | 'server_key_required'
+  /** Set by the command-line tool: `--online` asked for BKey's keys and the request failed. */
+  | 'server_key_fetch_failed'
   /** None of the `serverKeys` given is the one BKey's record was signed with. */
   | 'server_key_not_found'
+  /** Keys with the record's key id were given, but none this runtime could check with. */
+  | 'server_key_unusable'
   /** Email-link signer: BKey's record is missing, or its signature does not verify. */
   | 'bad_attestation'
   /** Email-link signer: BKey's record names another envelope, signer or document. */
@@ -97,6 +103,12 @@ export interface VerifyOptions extends ExtractOptions {
    * result is never `valid`: see `original_not_supplied`.
    */
   original?: Uint8Array | ArrayBuffer;
+  /**
+   * The envelope (signing request) this PDF is expected to be the signed copy
+   * of. A sound proof for any other envelope is `invalid`
+   * (`envelope_mismatch`). Compared without regard to letter case.
+   */
+  envelopeId?: string;
   /** Called only for a signer whose key is not the one their DID is named after. */
   resolveDid?: DidResolver;
   /**
@@ -114,7 +126,10 @@ export interface SignedField {
   type: FieldType;
   label: string | null;
   value: FieldValue;
-  /** True when the server marked the page as not showing the whole value. */
+  /**
+   * True when the proof says the page does not show the whole value. Not
+   * signed: `value` is, and is always whole.
+   */
   truncated: boolean;
 }
 
@@ -139,7 +154,11 @@ export interface SignerResult extends Finding {
    * Null when it was not tied.
    */
   keyBinding: 'self_certifying' | 'resolved' | null;
-  /** The answers this signer signed, in reading order. Empty unless they checked out. */
+  /**
+   * The answers this signer signed. Empty unless they checked out. In reading
+   * order by the positions in the signed request; for an email-link signer,
+   * whose record names no positions, by field id.
+   */
   fields: SignedField[];
 }
 

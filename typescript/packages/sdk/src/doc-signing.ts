@@ -16,6 +16,7 @@ import type {
   SendForSignatureResult,
   SignerInput,
   SignerShorthand,
+  SigningOrder,
   UploadDocumentInput,
   VerificationResult,
   WaitForCompletionOptions,
@@ -284,7 +285,16 @@ function hasPlacements(signer: SignerShorthand): boolean {
   return typeof signer !== 'string' && (signer.placements?.length ?? 0) > 0;
 }
 
-function normalizeSigners(signers: SignerShorthand[], pageCount: number): SignerInput[] {
+/**
+ * In a sequential envelope, a signer given without a `stepOrder` signs in list
+ * order (index + 1). Left out, the server gives every such signer step 1, and
+ * they would all be asked at once.
+ */
+function normalizeSigners(
+  signers: SignerShorthand[],
+  pageCount: number,
+  signingOrder?: SigningOrder,
+): SignerInput[] {
   return signers.map((signer, index) => {
     const base =
       typeof signer === 'string'
@@ -296,7 +306,11 @@ function normalizeSigners(signers: SignerShorthand[], pageCount: number): Signer
       'placements' in base && base.placements && base.placements.length > 0
         ? base.placements
         : [defaultPlacement(index, pageCount)];
-    return { ...base, placements };
+    const ordered =
+      signingOrder === 'sequential' && base.stepOrder === undefined
+        ? { stepOrder: index + 1 }
+        : {};
+    return { ...base, ...ordered, placements };
   });
 }
 
@@ -562,7 +576,7 @@ export class DocSigningClient {
         title: input.title ?? input.filename.replace(/\.pdf$/i, ''),
         description: input.description,
         signingOrder: input.signingOrder,
-        signers: normalizeSigners(input.signers, document.pageCount),
+        signers: normalizeSigners(input.signers, document.pageCount, input.signingOrder),
         expiresInDays: input.expiresInDays,
       },
       step('create'),
