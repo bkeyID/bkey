@@ -25,3 +25,16 @@ export {
   type SigningKey,
   type SigningKeyType,
 } from './keys.js';
+export type {
+  CheckNote,
+  DidDocument,
+  DidResolver,
+  Finding,
+  ReasonCode,
+  SignedField,
+  SignerResult,
+  Status,
+  VerifyOptions,
+  VerifyResult,
+} from './types.js';
+export { verifyPdf, verifyProof } from './verify.js';
