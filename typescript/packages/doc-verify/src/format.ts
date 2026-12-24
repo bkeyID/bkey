@@ -35,8 +35,8 @@ function signerLines(signer: SignerResult): string[] {
 
 /**
  * A result as lines of plain text, for a terminal. The first line is the
- * overall answer; the last section is what was not checked. Control
- * characters in text from the proof (names, answers) are replaced with `?`.
+ * overall answer; the last section is what was not checked. Every line goes
+ * through `printable`.
  */
 export function formatResult(result: VerifyResult, name = 'This PDF'): string[] {
   const lines = [`${name}: ${WORD[result.status]}${result.reason ? ` (${result.reason})` : ''}`];
@@ -56,10 +56,36 @@ export function formatResult(result: VerifyResult, name = 'This PDF'): string[] 
     lines.push('', 'Checked:', ...result.checked.map((note) => `  - ${note.text}`));
   }
   lines.push('', 'Not checked:', ...result.notChecked.map((note) => `  - ${note.text}`));
-  // A name or an answer from the file must not start a new line, move the
-  // cursor, recolour the terminal or reverse the reading order.
-  const unsafe = /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g;
-  return lines.map((line) => line.replace(unsafe, '?'));
+  return lines.map(printable);
+}
+
+/**
+ * Characters that change what a terminal shows without being seen: every
+ * control character (Cc), every format character (Cf: the bidi marks,
+ * embeddings, overrides and isolates, zero-width characters, the byte order
+ * mark), line and paragraph separators, and halves of a surrogate pair.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/gu;
+
+/**
+ * One line for a terminal. A name, an answer or a DID from the file must not
+ * start a new line, move the cursor, recolour the terminal or reverse the
+ * reading order: each such character becomes `?`.
+ */
+export function printable(line: string): string {
+  return line.replace(UNSEEN, '?');
+}
+
+/**
+ * JSON for a terminal or a log: on one line, or indented when `indent` is
+ * given. The same characters are written
+ * as `\uXXXX` escapes instead, so the JSON still says exactly what the
+ * result holds and nothing in it acts on the screen.
+ */
+export function jsonLine(value: unknown, indent?: number): string {
+  return JSON.stringify(value, null, indent).replace(UNSEEN, (char) =>
+    Array.from({ length: char.length }, (_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, '0')}`).join(''),
+  );
 }
 
 /** The process exit code for a result: 0 only when everything checked out. */

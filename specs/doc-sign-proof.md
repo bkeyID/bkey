@@ -21,8 +21,23 @@ the catalog's `/Names /EmbeddedFiles` name tree whose file specification has
 The server writes the PDF with compressed object streams and a cross-reference
 stream, so a reader must handle both, and FlateDecode.
 
-A file with more than one attachment that could be the proof (by tree key or
-by file name) should be refused: readers differ in which they pick.
+A PDF can be written so that two readers see two different files. A checker
+must not pick one reading; it must refuse the file. Refuse:
+
+- more than one attachment that could be the proof, by tree key or by file
+  name (the same attachment listed twice is one attachment);
+- a dictionary with the same key twice;
+- a cross-reference section that lists one object number twice;
+- a `stream` keyword not followed by CR LF or LF (a lone CR is not a line
+  end), or stream data that does not end, after at most one line end, at
+  `endstream`;
+- `true`, `false` or `null` not followed by white space or a delimiter;
+- a damaged cross-reference table (never rebuild one by scanning the file).
+
+Report as unsupported, not as damaged: a file with both a cross-reference
+table and a cross-reference stream for one revision (`/XRefStm`), which
+readers combine differently; an encrypted file; a filter or predictor the
+checker does not undo.
 
 ## 2. The proof
 
@@ -95,34 +110,61 @@ All of these must hold. The server's rule is `checkProofSigner` in
 
 1. `signerDid`, `verificationMethod`, `signatureValue` and `signedMessage` are
    strings, and `publicKeyMultibase` is a string.
-2. Split `signedMessage` on `\n`. The second line is exactly `signerDid`. One
-   line is exactly `Transaction: doc_signing`. `verificationMethod` starts
-   with `signerDid` followed by `#`.
-3. One line is exactly `Payload Hash: <h>`, where `<h>` is the lower-case hex
-   SHA-256 of the canonical JSON (section 6) of `payload`.
+2. `signedMessage` is, line for line, the text below (section 3.1), its DID
+   line is exactly `signerDid`, and its `Transaction` line is exactly
+   `Transaction: doc_signing`. `verificationMethod` starts with `signerDid`
+   followed by `#`.
+3. Its `Payload Hash` line names the lower-case hex SHA-256 of the canonical
+   JSON (section 6) of `payload`.
 4. `payload.signingRequestBundleId` equals the proof's
    `signingRequestBundleId`, and `payload.documentHash` equals the proof's
    `documentHash`.
 5. `signatureValue`, base64-decoded, verifies over the UTF-8 bytes of
    `signedMessage` with the key (section 5).
 6. The field values hold (section 7).
+7. No other signer entry in the proof has the same `signedMessage` or the same
+   `signatureValue` (for an email-link signer, the same `attestationJws`).
+   Nothing in a request without fields names the `signerId`, so an entry
+   copied under another `signerId` would count one signature as two signers.
 
-The signed text is built by the server like this (`src/modules/signing/message.ts`),
-with line breaks in the three free-text values replaced by spaces:
+### 3.1 The signed text
+
+The server builds it like this (`src/modules/signing/message.ts`). Split on
+`\n`, it is exactly eleven lines:
 
 ```text
-<requester name> requests your signature:
-<signer DID>
-
-<display text>
-
-Transaction: doc_signing
-Requester: <requester name>
-Challenge: <hex>
-Payload Hash: <hex>
-Issued At: <ISO time>
-Expiration Time: <ISO time>
+ 0  <requester name> requests your signature:
+ 1  <signer DID>
+ 2
+ 3  <display text>
+ 4
+ 5  Transaction: doc_signing
+ 6  Requester: <requester name>
+ 7  Challenge: <64 lower-case hex>
+ 8  Payload Hash: <64 lower-case hex>
+ 9  Issued At: <ISO time, UTC, ending in Z>
+10  Expiration Time: <ISO time, UTC, ending in Z>
 ```
+
+(The numbers are not part of the text.) The server replaces every `\n` in the
+requester's name and the display text with a space, so neither can hold a line
+of its own. With no requester name, line 0 says `Unknown` and line 6 is
+`Requester:` followed by one space; otherwise the two names are the same. A
+time the server does not have is written empty.
+
+**Check the text by position, not by looking for lines.** The server's own
+`checkProofSigner` accepts any text whose second line is the DID and which has
+a line `Transaction: doc_signing` and a line `Payload Hash: <h>` anywhere. A
+text signed for another purpose (a login, say) whose free text spells out
+those two lines would pass that rule. A checker must require all eleven lines,
+each in its place with its label, and nothing else: no line more, less, twice
+or moved. `@bkey/doc-verify` does; a text of any other shape is
+`request_mismatch`.
+
+What the server does not strip from the free text is `\r` and the other
+characters a screen may show as a line break. They cannot move a line for a
+checker that splits on `\n`, but a phone could show the signer a text that
+looks like it has lines it does not have.
 
 `payload` holds, among other members, `signingRequestBundleId`,
 `documentHash`, `placements`, and for a signer with fields, `fields` and
@@ -160,7 +202,11 @@ two-byte multicodec prefix and the key:
 | `e7 01` | secp256k1, 33 bytes compressed | ECDSA over SHA-256 of the message, 64 bytes `r \|\| s`; a 65th byte is ignored; high `s` is accepted |
 
 `ec 01` is an X25519 key and never signs. The server decodes `signatureValue`
-with a lenient base64 reader (either alphabet, padding optional).
+with Node's `Buffer.from(text, 'base64')`: the standard and the URL-safe
+alphabet are both read, decoding stops at the first `=`, and every other
+character is skipped (by the low byte of each UTF-16 unit). Decode it the same
+way, so the same stored text gives the same bytes; bytes that are not the
+signature do not verify.
 
 ## 6. Canonical JSON
 
@@ -231,9 +277,12 @@ the same proof the two can answer differently:
 | An entry with `fields` that is not an array, and no signed hash | Holds (read as no fields) | Fails |
 | The hash the values are compared with | The one in the signed payload | The one in the proof entry, and the server's answer for that signer |
 | The fields the signed payload names, and its required fields | Compared | Not compared |
+| Where a field is (`page`, `x`, `y` in the entry) | Not compared with the payload's `pageNumber`, `x`, `y` | Not compared |
 
 `@bkey/doc-verify` gives the stricter answer in each row, and reports the
-check page's "unsupported" as `unverifiable`.
+check page's "unsupported" as `unverifiable`. The positions in the entry are
+not signed: it orders a signer's answers by the positions in the signed
+payload and does not use the entry's.
 
 ## 8. Checking an email-link signer
 
@@ -249,6 +298,11 @@ After the signature verifies, its payload must have
 `typedName` and `signedAt`, and a string `signerEmailSha256` which, when the
 entry has a `signerEmail`, equals the SHA-256 of that address trimmed and
 lower-cased. The rule is `checkGuestAttestation` in the server's `guest.ts`.
+
+A key set can hold more than one key under one `kid`; try each. If no key
+under the record's `kid` can be used at all (not RSA, under 2048 bits, or the
+runtime cannot load it), nothing was checked: that is "could not be checked",
+not "forged".
 
 A pass here means BKey says so. It is not a signature of the signer's.
 

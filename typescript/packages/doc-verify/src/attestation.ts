@@ -18,8 +18,13 @@ export type AttestationCheck =
   | { ok: true; payload: Record<string, unknown> }
   | {
       ok: false;
-      /** `key_not_found`: no key given has the record's `kid`. Not a verdict on the record. */
-      failure: 'bad_attestation' | 'attestation_mismatch' | 'key_not_found';
+      /**
+       * `key_not_found`: no key given has the record's `kid`. `key_unusable`:
+       * keys have it, but none could be used to check anything (not an RSA
+       * key of 2048 bits or more, or this runtime could not load it).
+       * Neither is a verdict on the record.
+       */
+      failure: 'bad_attestation' | 'attestation_mismatch' | 'key_not_found' | 'key_unusable';
     };
 
 const record = (value: unknown): Record<string, unknown> | null =>
@@ -78,28 +83,40 @@ export async function checkGuestAttestation(input: {
   const payload = jsonPart(body);
   if (!signature || !payload) return bad;
 
-  const key = input.keys.find((k) => record(k)?.kid === header.kid);
-  if (!key) return { ok: false, failure: 'key_not_found' };
-  const modulus = typeof key.n === 'string' ? base64Bytes(key.n) : null;
-  // 2048 bits at least, as the server's own JWS library requires.
-  if (key.kty !== 'RSA' || typeof key.e !== 'string' || !modulus || modulus.length < 256) return bad;
-  try {
-    const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
-    const publicKey = await crypto.subtle.importKey(
-      'jwk',
-      { kty: 'RSA', n: key.n, e: key.e, alg: 'RS256', ext: true },
-      algorithm,
-      false,
-      ['verify'],
-    );
-    const signed = utf8Bytes(`${head}.${body}`);
-    if (!(await crypto.subtle.verify(algorithm, publicKey, signature.slice(), signed.slice()))) {
-      return bad;
+  // Every key with the record's `kid` is tried: a key set can hold an old
+  // and a new key under one id, and which comes first must not decide.
+  const candidates = input.keys.filter((k) => record(k)?.kid === header.kid);
+  if (candidates.length === 0) return { ok: false, failure: 'key_not_found' };
+  const algorithm = { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' };
+  const signed = utf8Bytes(`${head}.${body}`);
+  let verified = false;
+  let refusedByAKey = false;
+  for (const key of candidates) {
+    const modulus = typeof key.n === 'string' ? base64Bytes(key.n) : null;
+    // 2048 bits at least, as the server's own JWS library requires.
+    if (key.kty !== 'RSA' || typeof key.e !== 'string' || !modulus || modulus.length < 256) continue;
+    let answer: boolean;
+    try {
+      const publicKey = await crypto.subtle.importKey(
+        'jwk',
+        { kty: 'RSA', n: key.n, e: key.e, alg: 'RS256', ext: true },
+        algorithm,
+        false,
+        ['verify'],
+      );
+      answer = await crypto.subtle.verify(algorithm, publicKey, signature.slice(), signed.slice());
+    } catch {
+      // No WebCrypto here (a page not served over HTTPS has none), or a key
+      // it will not load: nothing was checked with this key.
+      continue;
     }
-  } catch {
-    return bad;
+    if (answer) {
+      verified = true;
+      break;
+    }
+    refusedByAKey = true;
   }
-
+  if (!verified) return refusedByAKey ? bad : { ok: false, failure: 'key_unusable' };
   const email = typeof input.signerEmail === 'string' ? input.signerEmail : null;
   if (
     payload.signingRequestBundleId !== input.envelopeId ||

@@ -12,6 +12,22 @@ This repo follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [
 
 - **A standalone checker for BKey-signed PDFs.** `verifyPdf(bytes, { original })` reads the proof attached to a signed PDF and checks every signer's signature, that it covers this envelope and document, that the key belongs to the signer's DID, and that any answers typed into the document are the ones signed. It needs no BKey account and makes no request; `npx @bkey/doc-verify signed.pdf --original original.pdf` runs it from a terminal. The answer is `valid`, `invalid` or `unverifiable`, with a reason code and a list of what was not checked. The format is written up in `specs/doc-sign-proof.md` so the check can be rebuilt independently.
 
+## `@bkey/sdk` 0.3.0 — unreleased
+
+Published package is still 0.2.0. Ships together with the 0.2.1 notes further down.
+
+### Added
+
+- **Document signing: `bkey.docSigning`.** Send a PDF to people for signature and follow it to completion. Nothing is signed by the caller: each signer approves on their own phone.
+  - `uploadDocument`, `createEnvelope`, `send`, `get`, `list`, `void`, `auditTrail`, `downloadUrl`, and the public `verify` (sends no credentials) wrap the `/v1/doc-signing` routes one to one.
+  - `sendForSignature({ file, filename, signers })` uploads, creates and sends in one call. A signer can be a bare email address or DID; a signer without `placements` gets a default signature box on the last page (room for 20; beyond that, explicit `placements` are required).
+  - `waitForCompletion(id, { timeoutMs, pollIntervalMs })` polls with a growing delay, keeps waiting through dropped connections, and rejects with `DocSigningIncompleteError` (voided, expired, failed) or `DocSigningTimeoutError`.
+  - Every POST carries `X-Idempotency-Key`: generated per call, or pass `idempotencyKey` to make a retry safe.
+  - A failure to renew the access token is `unauthenticated` only when the token endpoint refused the credentials (`BKeyTokenError`, new, carries the HTTP status); an unreachable or failing endpoint stays retryable.
+  - Failures are a `DocSigningError` with the API's `code`, the HTTP `status`, and a `reason` such as `envelope_not_found`, `not_draft` or `file_too_large`.
+- `list` returns `{ items, nextCursor }`. The API has no cursor yet, so `nextCursor` is `null` today.
+- `downloadUrl` links to the PDF as uploaded. The API does not serve the signed copy yet; it reaches the owner and the signers by email on completion.
+
 ## `@bkey/cli` 0.3.1 — 2026-09-04
 
 ### Added

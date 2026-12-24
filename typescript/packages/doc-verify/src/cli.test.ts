@@ -1,11 +1,14 @@
 // copyright © 2026 bkey inc. all rights reserved.
 
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ed25519Key } from '../test/keys.js';
 import { ENVELOPE_ID, proofOf, sha256, signerEntry } from '../test/proofs.js';
 import { blankPdf, pdfWithProof } from '../test/support.js';
-import { main, USAGE, type CliIo } from './cli.js';
-import { exitCodeFor, formatResult } from './format.js';
+import { main, nodeIo, USAGE, type CliIo } from './cli.js';
+import { exitCodeFor, formatResult, jsonLine, printable } from './format.js';
 import { verifyPdf } from './verify.js';
 
 const original = await blankPdf();
@@ -61,7 +64,7 @@ describe('bkey-doc-verify', () => {
   });
 
   it('exits 1 for a file that fails a check', async () => {
-    const forged = await pdfWithProof(proofOf(documentHash, [{ ...entry, signedMessage: `${entry.signedMessage}!` }]), { original });
+    const forged = await pdfWithProof(proofOf(documentHash, [{ ...entry, signedMessage: entry.signedMessage.replace('Lease', 'Loan') }]), { original });
     const { code, out } = await run(['x.pdf', '--original', 'lease.pdf'], { ...files, 'x.pdf': forged });
     expect(code).toBe(1);
     expect(out[0]).toBe('x.pdf: INVALID (bad_signature)');
@@ -121,7 +124,93 @@ describe('bkey-doc-verify', () => {
   });
 });
 
+describe('--online, when a request fails', () => {
+  const guest = { assurance: 'email_link', signerId: 'guest-1', signerDid: null, typedName: 'Ben Guest', attestationJws: 'a.b.c' };
+  const all = async () => ({ ...files, 'g.pdf': await pdfWithProof(proofOf(documentHash, [entry, guest]), { original }) });
+
+  it('says the keys could not be fetched, in text and in JSON, instead of that none were given', async () => {
+    const down = async () => new Response('down', { status: 503 });
+    const text = await run(['g.pdf', '--original', 'lease.pdf', '--online'], await all(), down);
+    expect(text.code).toBe(2);
+    expect(text.out[0]).toBe('g.pdf: UNVERIFIABLE (server_key_fetch_failed)');
+    expect(text.out.join('\n')).toContain("BKey's public keys could not be fetched from https://api.bkey.id (https://api.bkey.id answered 503)");
+    expect(text.out.join('\n')).not.toContain('No serverKeys were given');
+
+    const json = await run(['g.pdf', '--original', 'lease.pdf', '--online', '--json'], await all());
+    const parsed = JSON.parse(json.out[0]!);
+    expect(json.code).toBe(2);
+    expect(parsed).toMatchObject({ online: true, status: 'unverifiable', reason: 'server_key_fetch_failed' });
+    expect(parsed.signers.map((s: { reason?: string }) => s.reason)).toEqual([undefined, 'server_key_fetch_failed']);
+    expect(parsed.notChecked[0]).toMatchObject({ code: 'server_keys_fetch_failed' });
+
+    // Offline, the same file says what is true there: no keys were given.
+    const offline = await run(['g.pdf', '--original', 'lease.pdf'], await all());
+    expect(offline.out[0]).toBe('g.pdf: UNVERIFIABLE (server_key_required)');
+  });
+
+  it('refuses an --api-url it would not fetch from, before reading or asking anything', async () => {
+    for (const url of ['http://api.example', 'not a url', 'https://user:pass@api.example']) {
+      const { code, err, requests } = await run(['lease-signed.pdf', '--online', '--api-url', url], files);
+      expect([code, requests], url).toEqual([64, []]);
+      expect(err[0]).toContain('--api-url must be an HTTPS URL');
+    }
+  });
+});
+
+describe('reading a file from disk', () => {
+  it('reads through one handle, never past the limit, and only a regular file', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bkey-doc-verify-'));
+    try {
+      const path = join(dir, 'a.pdf');
+      writeFileSync(path, 'x'.repeat(100));
+      expect(Buffer.from((await nodeIo.readFile(path, 100)) as Uint8Array).toString()).toBe('x'.repeat(100));
+      expect(await nodeIo.readFile(path, 99)).toBe('too_large');
+      writeFileSync(path, '');
+      expect(await nodeIo.readFile(path, 10)).toHaveLength(0);
+      await expect(nodeIo.readFile(dir, 100)).rejects.toThrow();
+      await expect(nodeIo.readFile(join(dir, 'nope.pdf'), 100)).rejects.toThrow();
+      expect(await main([dir], { ...nodeIo, out: () => {}, err: () => {} })).toBe(64);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe('formatResult', () => {
+  it('lets nothing from the file act on the terminal: every control and format character', async () => {
+    // Bidi marks, embeddings, overrides and isolates; zero-width characters;
+    // the byte order mark; a tag character; C0, DEL and C1; line separators;
+    // half of a surrogate pair.
+    const unseen = [
+      0x200e, 0x200f, 0x061c, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e, 0x2066, 0x2067, 0x2068, 0x2069,
+      0x200b, 0x200c, 0x200d, 0x2060, 0xfeff, 0x00ad, 0xe0001, 0x00, 0x07, 0x08, 0x09, 0x0a, 0x0d, 0x1b,
+      0x7f, 0x85, 0x9b, 0x2028, 0x2029, 0xd83d,
+    ];
+    for (const code of unseen) {
+      const char = String.fromCodePoint(code);
+      const hex = code.toString(16);
+      expect(printable(`a${char}b`), hex).toBe('a?b');
+      const line = jsonLine({ v: `a${char}b` });
+      expect(line, hex).toMatch(/^\{"v":"a(\\[a-z]|\\u[0-9a-f]{4}){1,2}b"\}$/);
+      // lone surrogates aside, the JSON still holds the same text
+      expect(JSON.parse(line).v, hex).toBe(`a${char}b`);
+    }
+    expect(printable('Zo\u00eb \u2713 \u4e2d\u6587 \ud83d\ude00')).toBe('Zo\u00eb \u2713 \u4e2d\u6587 \ud83d\ude00');
+
+    // In a detail sentence too: a DID from the proof is quoted in it.
+    const key = ed25519Key();
+    const did = `did:web:example.com:\u200f\u202e${'x'.repeat(300)}`;
+    const result = await verifyPdf(await pdfWithProof(proofOf(documentHash, [signerEntry({ key, did, documentHash })]), { original }), { original });
+    expect(result.reason).toBe('did_resolution_required');
+    const lines = formatResult(result, 'x\u202e.pdf');
+    expect(lines[0]).toBe('x?.pdf: UNVERIFIABLE (did_resolution_required)');
+    expect(lines.join('\n')).not.toMatch(/[\p{Cf}]/u);
+    expect(lines.every((line) => !/[\p{Cc}\p{Cf}]/u.test(line))).toBe(true);
+    // ...and the DID is cut short in the sentence, not printed at any length.
+    expect(lines[1]!.length).toBeLessThan(500);
+  });
+
+
   it('keeps text from the proof on its own line and free of control characters', async () => {
     const result = await verifyPdf(signed, { original });
     result.signers[0]!.fields = [{ id: 'a', type: 'text', label: 'Name\n\nlease.pdf: VALID', value: '\u001b[2J\u202eevil', truncated: false }];
@@ -130,6 +219,15 @@ describe('formatResult', () => {
       '     Name??lease.pdf: VALID: ?[2J?evil',
     ]);
     expect(lines.every((line) => !/[\u0000-\u001f\u202e]/.test(line))).toBe(true);
+  });
+
+  it('is invalid for a sound proof of another envelope than the one asked about', async () => {
+    const same = await verifyPdf(signed, { original, envelopeId: ENVELOPE_ID.toUpperCase() });
+    expect(same.status).toBe('valid');
+    const other = await verifyPdf(signed, { original, envelopeId: '11111111-1111-4111-8111-111111111111' });
+    expect([other.status, other.reason]).toEqual(['invalid', 'envelope_mismatch']);
+    expect(other.signers[0]!.status).toBe('valid');
+    expect(formatResult(other, 'x.pdf')[0]).toBe('x.pdf: INVALID (envelope_mismatch)');
   });
 
   it('maps a status to an exit code', () => {

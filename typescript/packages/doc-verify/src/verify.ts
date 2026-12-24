@@ -74,6 +74,70 @@ const ALWAYS_NOT_CHECKED: CheckNote[] = [
   },
 ];
 
+/** What the text a signer signs says, line by line. */
+interface SignedText {
+  requester: string;
+  did: string;
+  display: string;
+  transaction: string;
+  challenge: string;
+  payloadHash: string;
+  issuedAt: string;
+  expiresAt: string;
+}
+
+const SIGNED_TEXT_FIRST = ' requests your signature:';
+const SIGNED_TEXT_LABELS = ['Transaction', 'Requester', 'Challenge', 'Payload Hash', 'Issued At', 'Expiration Time'] as const;
+const HEX_32_BYTES = /^[0-9a-f]{64}$/;
+const ISO_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/;
+
+/**
+ * Take the signed text apart by position, as the server puts it together
+ * (bkey-id-backend src/modules/signing/message.ts `buildSigningMessage`):
+ *
+ *      0  <requester> requests your signature:
+ *      1  <signer DID>
+ *      2
+ *      3  <display text>
+ *      4
+ *      5  Transaction: <type>
+ *      6  Requester: <requester>
+ *      7  Challenge: <64 hex>
+ *      8  Payload Hash: <64 hex>
+ *      9  Issued At: <time>
+ *     10  Expiration Time: <time>
+ *
+ * Exactly these eleven lines, in this order. The server replaces line breaks
+ * in the requester's name and the display text, so neither can hold a line
+ * of its own: a text with a line more, less, twice or elsewhere was not
+ * built by the server as a signing request, whatever lines it contains.
+ * Going by position is what stops a signature given for something else,
+ * whose free text spells out "Transaction: doc_signing" and a payload hash,
+ * from reading as a document signature. Null for any other text.
+ */
+export function parseSignedText(message: string): SignedText | null {
+  const lines = message.split('\n');
+  if (lines.length !== 11 || lines[2] !== '' || lines[4] !== '') return null;
+  if (!lines[0]!.endsWith(SIGNED_TEXT_FIRST)) return null;
+  const requester = lines[0]!.slice(0, -SIGNED_TEXT_FIRST.length);
+  const values: string[] = [];
+  for (const [i, label] of SIGNED_TEXT_LABELS.entries()) {
+    const line = lines[5 + i]!;
+    if (!line.startsWith(`${label}: `)) return null;
+    values.push(line.slice(label.length + 2));
+  }
+  const [transaction, requesterAgain, challenge, payloadHash, issuedAt, expiresAt] = values as [string, string, string, string, string, string];
+  // The name is written twice. With no name the server writes "Unknown" on
+  // the first line and nothing on the Requester line.
+  if (requesterAgain !== requester && !(requesterAgain === '' && requester === 'Unknown')) return null;
+  if (!HEX_32_BYTES.test(challenge) || !HEX_32_BYTES.test(payloadHash)) return null;
+  if (![issuedAt, expiresAt].every((time) => time === '' || ISO_TIME.test(time))) return null;
+  return { requester, did: lines[1]!, display: lines[3]!, transaction, challenge, payloadHash, issuedAt, expiresAt };
+}
+
+/** A DID as shown in a sentence: a proof can hold one of any length. */
+const shown = (did: string): string => (did.length > 120 ? `${did.slice(0, 120)}…` : did);
+
 /**
  * Whether the field values an entry shows are the ones its signer signed.
  * `signedHash` is the `fieldValuesHash` in the signed payload; `payloadFields`
@@ -132,9 +196,9 @@ function fieldValuesHold(
       label,
       value: value as SignedField['value'],
       truncated: field.truncated === true,
-      at: [field.page, field.y, field.x].map((n) =>
-        typeof n === 'number' && Number.isFinite(n) ? n : 0,
-      ),
+      // Where the box is, is taken from the signed request below. What the
+      // entry itself says about it is not signed and is not used.
+      at: [0, 0, 0],
     });
   }
   if (new Set(fields.map((f) => f.id)).size !== fields.length) return null;
@@ -146,9 +210,15 @@ function fieldValuesHold(
     return null;
   }
   if (hash !== signedHash) return null;
+  // By page, down the page, across, as the signed request places them; then
+  // by id, which the hash covers. BKey's record of an email-link signing
+  // names no positions, so those answers are in id order.
   const inOrder = () =>
     fields
-      .sort((a, b) => a.at[0]! - b.at[0]! || a.at[1]! - b.at[1]! || a.at[2]! - b.at[2]!)
+      .sort(
+        (a, b) =>
+          a.at[0]! - b.at[0]! || a.at[1]! - b.at[1]! || a.at[2]! - b.at[2]! || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0),
+      )
       .map(({ at: _at, ...field }) => field);
   if (payloadFields === undefined) return inOrder();
 
@@ -163,6 +233,9 @@ function fieldValuesHold(
     if (want.required === true && (got.type === 'checkbox' ? got.value !== true : !got.value)) {
       return null;
     }
+    got.at = [want.pageNumber, want.y, want.x].map((n) =>
+      typeof n === 'number' && Number.isFinite(n) ? n : 0,
+    );
   }
   return inOrder();
 }
@@ -187,7 +260,7 @@ async function bindKey(
     return finding(
       'unverifiable',
       'did_resolution_required',
-      `The signature is valid for the key in the proof, but ${did} is not named after that key, so whether the key belongs to it can only be answered by looking the DID up. No resolveDid was given.`,
+      `The signature is valid for the key in the proof, but ${shown(did)} is not named after that key, so whether the key belongs to it can only be answered by looking the DID up. No resolveDid was given.`,
     );
   }
   let document: unknown;
@@ -195,17 +268,17 @@ async function bindKey(
     document = await options.resolveDid(did);
   } catch (err) {
     const why = err instanceof Error ? err.message.slice(0, 200) : 'unknown error';
-    return finding('unverifiable', 'did_resolution_failed', `Looking up ${did} failed: ${why}`);
+    return finding('unverifiable', 'did_resolution_failed', `Looking up ${shown(did)} failed: ${why}`);
   }
   if (document === null || document === undefined) {
-    return finding('unverifiable', 'did_not_found', `No DID document was found for ${did}.`);
+    return finding('unverifiable', 'did_not_found', `No DID document was found for ${shown(did)}.`);
   }
   const doc = record(document);
   if (!doc || doc.id !== did) {
     return finding(
       'unverifiable',
       'did_resolution_failed',
-      `What was returned for ${did} is not that DID's document.`,
+      `What was returned for ${shown(did)} is not that DID's document.`,
     );
   }
   const methods = Array.isArray(doc.verificationMethod) ? (doc.verificationMethod as unknown[]) : [];
@@ -223,7 +296,7 @@ async function bindKey(
     return finding(
       'unverifiable',
       'key_not_listed',
-      `The DID document of ${did} does not list this key for signing today. A signer who has replaced their key or closed their account since signing reads this way; so would a proof naming a key that was never theirs.`,
+      `The DID document of ${shown(did)} does not list this key for signing today. A signer who has replaced their key or closed their account since signing reads this way; so would a proof naming a key that was never theirs.`,
     );
   }
   return { how: 'resolved' };
@@ -258,10 +331,11 @@ function checkDeviceKeySigner(
       'The proof holds no public key for this signer, so the signature cannot be checked from the file.',
     );
   }
-  const lines = signedMessage.split('\n');
+  const signedText = parseSignedText(signedMessage);
   if (
-    lines[1] !== signerDid ||
-    !lines.includes(`Transaction: ${TRANSACTION_TYPE}`) ||
+    !signedText ||
+    signedText.did !== signerDid ||
+    signedText.transaction !== TRANSACTION_TYPE ||
     !verificationMethod.startsWith(`${signerDid}#`)
   ) {
     return fail(
@@ -279,7 +353,7 @@ function checkDeviceKeySigner(
   }
   if (
     payloadHash === null ||
-    !lines.includes(`Payload Hash: ${payloadHash}`) ||
+    signedText.payloadHash !== payloadHash ||
     payload.signingRequestBundleId !== proof.envelopeId ||
     payload.documentHash !== proof.documentHash
   ) {
@@ -348,6 +422,7 @@ async function checkSigner(
     if (!attested.ok) {
       const explained: Record<typeof attested.failure, Finding> = {
         key_not_found: finding('unverifiable', 'server_key_not_found', "BKey's record of this signing was signed with a key that is not among the serverKeys given."),
+        key_unusable: finding('unverifiable', 'server_key_unusable', "BKey's record of this signing could not be checked: the serverKeys given hold its key id, but no key under it that this runtime could use (an RSA key of 2048 bits or more, and WebCrypto to check with)."),
         bad_attestation: finding('invalid', 'bad_attestation', "BKey's record of this signing is missing, or its signature does not verify."),
         attestation_mismatch: finding('invalid', 'attestation_mismatch', "BKey's record of this signing names another envelope, signer or document."),
       };
@@ -426,6 +501,7 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   }
   const entries: Json[] = [];
   const ids = new Set<string>();
+  const signed = new Set<string>();
   let withFields = 0;
   let unknownFieldType = false;
   for (const raw of p.signers as unknown[]) {
@@ -437,6 +513,16 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
       return failed('invalid', 'signer_duplicate', 'Two signer entries in the proof have the same signerId.');
     }
     ids.add(entry.signerId);
+    // One act of signing is one signer. An entry copied under another
+    // signerId would otherwise count the same signature twice: nothing in
+    // a request without fields names the signerId.
+    for (const once of [entry.signedMessage, entry.signatureValue, entry.attestationJws]) {
+      if (typeof once !== 'string') continue;
+      if (signed.has(once)) {
+        return failed('invalid', 'signer_duplicate', 'Two signer entries in the proof hold the same signature.');
+      }
+      signed.add(once);
+    }
     entries.push(entry);
     if (entry.fieldValuesHash !== undefined || entry.fieldValuesSalt !== undefined || entry.fields !== undefined) {
       withFields += 1;
@@ -491,14 +577,23 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   }
 
   const all: Finding[] = [...signers, document];
+  // A proof for another envelope than the one asked about is the wrong
+  // file, however sound it is: that comes first.
+  const otherEnvelope =
+    typeof options.envelopeId === 'string' && options.envelopeId.toLowerCase() !== envelopeId.toLowerCase()
+      ? finding('invalid', 'envelope_mismatch', `The proof in this file is for envelope ${shown(envelopeId)}, not the one asked about.`)
+      : undefined;
   const worst =
-    all.find((f) => f.status === 'invalid') ?? all.find((f) => f.status === 'unverifiable') ?? valid;
+    otherEnvelope ??
+    all.find((f) => f.status === 'invalid') ??
+    all.find((f) => f.status === 'unverifiable') ??
+    valid;
 
   const checked: CheckNote[] = [
     { code: 'proof_read', text: 'The proof was read out of the PDF and is a version this package knows.' },
     {
       code: 'signatures',
-      text: 'For each signer with a key: the signature over the signed text, that the text names the request by hash, and that the request names this envelope and document hash.',
+      text: 'For each signer with a key: the signature over the signed text; that the text is a document signing request addressed to that signer, line for line as the server writes one, and names the request by hash; and that the request names this envelope and document hash.',
     },
     {
       code: 'key_belongs_to_did',
