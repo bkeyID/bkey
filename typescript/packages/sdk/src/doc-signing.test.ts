@@ -409,6 +409,38 @@ describe('docSigning.sendForSignature', () => {
     });
   });
 
+  it('numbers the steps of a sequential envelope in list order', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    await client().docSigning.sendForSignature({
+      file: new Uint8Array([1]),
+      filename: 'a.pdf',
+      signingOrder: 'sequential',
+      signers: ['a@x.com', 'b@y.com', { signerEmail: 'c@z.com', stepOrder: 7 }],
+    });
+    const body = calls(mock)[1].body as { signingOrder: string; signers: { stepOrder?: number }[] };
+    expect(body.signingOrder).toBe('sequential');
+    expect(body.signers.map((x) => x.stepOrder)).toEqual([1, 2, 7]);
+  });
+
+  it('leaves the steps of a parallel envelope to the server', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    await client().docSigning.sendForSignature({
+      file: new Uint8Array([1]),
+      filename: 'a.pdf',
+      signers: ['a@x.com', 'b@y.com'],
+    });
+    const body = calls(mock)[1].body as { signers: { stepOrder?: number }[] };
+    expect(body.signers.map((x) => x.stepOrder)).toEqual([undefined, undefined]);
+  });
+
   it('derives one idempotency key per step from the one supplied', async () => {
     const mock = stubFetch(
       json({ id: 'doc-1', pageCount: 1 }),
@@ -591,6 +623,51 @@ describe('docSigning token failures', () => {
     await vi.advanceTimersByTimeAsync(5000);
     await expect(done).resolves.toMatchObject({ status: 'completed' });
     expect(mock).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([503, 429])('waitForCompletion keeps waiting when a token refresh gets a %s', async (status) => {
+    vi.useFakeTimers();
+    const mock = stubFetch(
+      json({ error: 'server_error' }, status), // refresh: endpoint down or busy
+      json({ access_token: 'tok2', expires_in: 3600 }), // refresh again: fine
+      json(envelope('completed')),
+    );
+    const bkey = new BKey({
+      apiUrl: API,
+      clientId: 'c',
+      accessToken: 'expired',
+      refreshToken: 'r',
+      tokenExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const done = bkey.docSigning.waitForCompletion(ID, { pollIntervalMs: 500 });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(done).resolves.toMatchObject({ status: 'completed' });
+    // Token requests carry a form body, so read the raw calls.
+    const made = mock.mock.calls as [string, { headers: Record<string, string> }][];
+    expect(made.map(([url]) => String(url))).toEqual([
+      `${API}/oauth/token`,
+      `${API}/oauth/token`,
+      `${API}/v1/doc-signing/envelopes/${ID}`,
+    ]);
+    expect(made[2][1].headers.Authorization).toBe('Bearer tok2');
+  });
+
+  it('a refused token refresh (4xx) ends the wait as unauthenticated', async () => {
+    vi.useFakeTimers();
+    const mock = stubFetch(json({ error: 'invalid_grant' }, 400));
+    const bkey = new BKey({
+      apiUrl: API,
+      clientId: 'c',
+      accessToken: 'expired',
+      refreshToken: 'r',
+      tokenExpiresAt: new Date(Date.now() - 60_000).toISOString(),
+    });
+    const done = bkey.docSigning
+      .waitForCompletion(ID, { pollIntervalMs: 500 })
+      .catch((e: unknown) => e);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(await done).toMatchObject({ code: 'unauthenticated', retryable: false });
+    expect(mock).toHaveBeenCalledTimes(1);
   });
 
   it('an abort during token renewal ends the wait at once, as an abort', async () => {
