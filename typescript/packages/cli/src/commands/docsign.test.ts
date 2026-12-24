@@ -933,12 +933,54 @@ describe('bkey docsign verify', () => {
       const otherId = '11111111-1111-4111-8111-111111111111';
       const h = harness();
       expect(await h.run('verify', otherId, '--file', signed, '--offline', '--original', pdfPath)).toBe(1);
-      expect(h.out.at(-1)).toBe(`The proof in this file is for request ${ID}, not ${otherId}.`);
+      // The first line is the answer: never VALID beside a non-zero exit.
+      expect(h.out[0]).toBe('nda-signed.pdf: INVALID (envelope_mismatch)');
+      expect(h.out[1]).toContain(`is for envelope ${ID}`);
 
       const j = harness();
       expect(await j.run('verify', otherId, '--file', signed, '--offline', '--original', pdfPath, '--json')).toBe(1);
-      expect(j.json()).toMatchObject({ ok: false, status: 'valid', requestMismatch: { expected: otherId, found: ID } });
+      expect(j.json()).toMatchObject({ ok: false, status: 'invalid', reason: 'envelope_mismatch', signers: [{ status: 'valid' }] });
       expectNoRequest(h);
+    });
+
+    it('--json: every answer that is not exit 0 says why in reason', async () => {
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      const cases: [string[], number][] = [
+        [['--file', signed, '--offline'], 2],
+        [['--file', signed, '--offline', '--original', write('other.pdf', Buffer.from('%PDF-1.7 other'))], 1],
+        [['--file', pdfPath, '--offline'], 1],
+        [['11111111-1111-4111-8111-111111111111', '--file', signed, '--offline', '--original', pdfPath], 1],
+        [['--file', write('forged.pdf', pdfWith(signedProof((m) => m.replace('NDA', 'Loan')))), '--offline', '--original', pdfPath], 1],
+      ];
+      for (const [args, code] of cases) {
+        const h = harness();
+        expect(await h.run('verify', ...args, '--json'), args.join(' ')).toBe(code);
+        expect(h.json().ok).toBe(false);
+        expect(h.json().status).not.toBe('valid');
+        expect(typeof h.json().reason, args.join(' ')).toBe('string');
+      }
+    });
+
+    it('prints nothing from the file that acts on a terminal, in text or in JSON', async () => {
+      const proof = signedProof();
+      const hostile = { ...proof, signers: [{ ...proof.signers[0]!, signerDid: `${proof.signers[0]!.signerDid}\u200f\u202e\u001b[2J` }] };
+      const signed = write('nda-signed.pdf', pdfWith(hostile));
+      for (const flags of [[], ['--json']]) {
+        const h = harness();
+        expect(await h.run('verify', '--file', signed, '--offline', '--original', pdfPath, ...flags)).toBe(1);
+        expect(h.out.join('\n')).not.toMatch(/[\u0000-\u0009\u000b-\u001f\p{Cf}]/u);
+      }
+    });
+
+    it('reads a file through one handle and never past the limit', async () => {
+      const h = harness();
+      const big = join(dir, 'big.pdf');
+      writeFileSync(big, Buffer.alloc(64 * 1024 * 1024 + 1));
+      expect(await h.run('verify', '--file', big, '--offline')).toBe(1);
+      expect(h.err.at(-1)).toContain('was not read');
+      rmSync(big);
+      expect(await h.run('verify', '--file', dir, '--offline')).toBe(1);
+      expect(h.err.at(-1)).toContain('No such file');
     });
 
     it('bad usage exits 1 before anything is read or asked', async () => {

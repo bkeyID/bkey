@@ -1,7 +1,7 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { Command, InvalidArgumentError } from 'commander';
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
   BKey,
@@ -10,7 +10,7 @@ import {
   DocSigningTimeoutError,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, verifyPdf } from '@bkey/doc-verify';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -135,6 +135,39 @@ function positiveInt(label: string, max?: number): (raw: string) => number {
     }
     return n;
   };
+}
+
+/**
+ * Read a PDF for the offline check through one handle: checked to be a
+ * regular file, and never read past the size limit, even if the file grows
+ * or is swapped after it was measured.
+ */
+function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
+  const path = resolve(given);
+  let fd: number;
+  try {
+    fd = openSync(path, 'r');
+  } catch {
+    throw new Error(`No such file: ${given}`);
+  }
+  try {
+    const stat = fstatSync(fd);
+    if (!stat.isFile()) throw new Error(`No such file: ${given}`);
+    const tooLarge = new Error(`${given} is larger than ${DEFAULT_MAX_PDF_BYTES} bytes and was not read`);
+    if (stat.size > DEFAULT_MAX_PDF_BYTES) throw tooLarge;
+    const bytes = new Uint8Array(stat.size + 1);
+    let length = 0;
+    while (length < bytes.length) {
+      const got = readSync(fd, bytes, length, bytes.length - length, length);
+      if (got === 0) break;
+      length += got;
+    }
+    if (length > DEFAULT_MAX_PDF_BYTES) throw tooLarge;
+    if (length > stat.size) throw new Error(`${given} changed while it was being read`);
+    return { path, bytes: bytes.subarray(0, length) };
+  } finally {
+    closeSync(fd);
+  }
 }
 
 function hint(err: DocSigningError): string {
@@ -448,38 +481,29 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         if (opts.offline) {
           if (!opts.file) throw new Error('--offline needs --file <pdf>: the signed PDF to check');
           if (id !== undefined && !isUuid(id)) throw new Error(`"${id}" is not a request id`);
-          /** Read a PDF for the offline check; a file over the limit is not read. */
-          const read = (given: string): { path: string; bytes: Uint8Array } => {
-            const path = resolve(given);
-            if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`No such file: ${given}`);
-            if (statSync(path).size > DEFAULT_MAX_PDF_BYTES) {
-              throw new Error(`${given} is larger than ${DEFAULT_MAX_PDF_BYTES} bytes and was not read`);
-            }
-            return { path, bytes: readFileSync(path) };
-          };
-          const signed = read(opts.file);
-          const original = opts.original ? read(opts.original) : undefined;
-          // No client is built and nothing is fetched: the file is all there is.
-          const result = await verifyPdf(signed.bytes, { original: original?.bytes });
-          // An id given with the file must be the one the proof is for.
-          const otherRequest =
-            id !== undefined && result.proof !== null && result.proof.envelopeId !== id.toLowerCase();
-          const code = otherRequest && result.status === 'valid' ? 1 : exitCodeFor(result);
+          const signed = readPdfBounded(opts.file);
+          const original = opts.original ? readPdfBounded(opts.original) : undefined;
+          // No client is built and nothing is fetched: the file is all there
+          // is. An id given with the file must be the one the proof is for;
+          // a sound proof for another request is invalid (envelope_mismatch).
+          const result = await verifyPdf(signed.bytes, { original: original?.bytes, envelopeId: id });
+          const code = exitCodeFor(result);
           if (opts.json) {
-            printJson({
-              ok: code === 0,
-              offline: true,
-              file: { path: signed.path, sha256: sha256Hex(signed.bytes) },
-              ...(original ? { original: { path: original.path, sha256: sha256Hex(original.bytes) } } : {}),
-              ...(otherRequest ? { requestMismatch: { expected: id, found: result.proof?.envelopeId } } : {}),
-              ...result,
-            });
+            // Text from the file is escaped, so nothing in it acts on a terminal.
+            out(
+              jsonLine(
+                {
+                  ok: code === 0,
+                  offline: true,
+                  file: { path: signed.path, sha256: sha256Hex(signed.bytes) },
+                  ...(original ? { original: { path: original.path, sha256: sha256Hex(original.bytes) } } : {}),
+                  ...result,
+                },
+                2,
+              ),
+            );
           } else {
             for (const line of formatResult(result, basename(signed.path))) out(line);
-            if (otherRequest) {
-              out('');
-              out(`The proof in this file is for request ${result.proof?.envelopeId}, not ${id}.`);
-            }
           }
           if (code !== 0) exit(code);
           return;
