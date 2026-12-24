@@ -474,6 +474,54 @@ describe('one signer cannot be two members', () => {
   });
 });
 
+describe('what the file cannot show about a group', () => {
+  it('counts a seat filled by a key that was never a member: valid, and says membership was not checked', async () => {
+    // Ada signs for real. Nobody signed for Cy's seat. Anyone holding the PDF
+    // makes a key, signs a request naming this envelope, document and the
+    // group's own public rule, and lists it under that seat.
+    const stranger = signerEntry({ documentHash, signerId: 'signer-cy', key: ed25519Key(), quorum: vectors.quorum });
+    const result = await check([ada, stranger], [{ ...board(), signed: ['signer-ada', 'signer-cy'], notSigned: [] }]);
+    // Pinned, not endorsed: nothing in the file tells this from an honest proof.
+    expect(brief(result)).toEqual(['valid', undefined, ['valid:-', 'valid:-']]);
+    expect(result.groups![0]).toMatchObject({ status: 'valid', met: true, signed: ['signer-ada', 'signer-cy'] });
+    const note = result.notChecked.find((c) => c.code === 'group_member_identity');
+    expect(note?.text).toMatch(/^That a signer counted toward a group was a member of it, and that the signers counted are different people\./);
+    expect(formatResult(result).join('\n')).toContain('  - That a signer counted toward a group was a member of it');
+    // The stranger's DID is in the group's line for the reader to compare.
+    expect(result.groups![0]!.summary).toContain(stranger.signerDid);
+  });
+});
+
+describe('what a member signed about the group, beyond what this package knows', () => {
+  it('is unverifiable, never counted: an unknown member of the signed rule could change the rule', async () => {
+    const weighted = { ...vectors.quorum, weight: 2 };
+    const heavy = signerEntry({ documentHash, signerId: 'signer-ben', quorum: weighted });
+    const result = await check([ada, heavy, dee], vectors.groups);
+    expect(brief(result)).toEqual(['unverifiable', 'groups_unsupported', ['valid:-', 'unverifiable:groups_unsupported', 'valid:-']]);
+    expect(result.signers[1]).toMatchObject({ groupId: 'group-1', keyBinding: null, fields: [] });
+    expect(result.groups![0]).toMatchObject({
+      status: 'unverifiable',
+      reason: 'group_threshold_unconfirmed',
+      met: false,
+      signed: ['signer-ada'],
+      notCounted: ['signer-ben'],
+    });
+  });
+
+  it('does not let an unknown member pass a seat even when the threshold is met without it', async () => {
+    const vetoed = signerEntry({ documentHash, signerId: 'signer-cy', quorum: { ...vectors.quorum, veto: true } });
+    const result = await check([ada, ben, vetoed, dee], [{ ...board(), signed: ['signer-ada', 'signer-ben', 'signer-cy'], notSigned: [] }]);
+    expect(result.status).toBe('unverifiable');
+    expect(result.groups![0]).toMatchObject({ status: 'valid', met: true, signed: ['signer-ada', 'signer-ben'], notCounted: ['signer-cy'] });
+  });
+
+  it('is still a mismatch, not unknown, when a member it does know disagrees', async () => {
+    const both = signerEntry({ documentHash, signerId: 'signer-ben', quorum: { ...vectors.quorum, threshold: 1, weight: 2 } });
+    const result = await check([ada, both, dee], vectors.groups);
+    expect(result.signers[1]).toMatchObject({ status: 'invalid', reason: 'quorum_mismatch' });
+  });
+});
+
 describe('signers in no group', () => {
   it('reports one key under two ids as two entries naming one DID: the proof never said how many had to sign', async () => {
     const key = ed25519Key();

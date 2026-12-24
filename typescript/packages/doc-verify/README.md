@@ -138,7 +138,9 @@ its word:
   own key signed a request that names the group, its name, its threshold and
   its size. If the proof states another, or a request names a group and the
   proof does not count that signer in it (or has no `groups` at all), that
-  signer is `invalid` (`quorum_mismatch`) and does not count.
+  signer is `invalid` (`quorum_mismatch`) and does not count. A signed rule
+  that matches but carries something more than those four members is
+  `unverifiable` (`groups_unsupported`) and does not count either.
 - **A member who did not sign is never a signer.** `group.notSigned` lists
   them with the proof's reason (`not_needed`, `declined`, `did_not_sign`). A
   proof in which one of them also appears among the signers is refused
@@ -155,9 +157,18 @@ More signatures than the threshold are fine and are counted: "2 of 3 required;
 `invalid`, even if the threshold is met without it.
 
 What stays the proof's word: who the members were who did not sign, and why.
-The proof names a member only by a row id, so that the keys counted belong to
-the people the sender put in the group is not something the file shows: two
-keys held by one person count as two. And a member with no key (an email
+
+**Membership is not checked, and cannot be.** Nothing in the file shows that a
+signer counted toward a group was a member of it, or that the signers counted
+are different people. The proof names a member only by a row id. Anyone
+holding the PDF can make a key, sign a request that names this envelope,
+document and group, and list it under a seat nobody signed for: that reads as
+`valid`, "2 of 3 required; 2 signed". The check that no two counted signers
+share a DID, key or address stops one key holding two seats; it does not stop
+two keys. Compare each counted signer's DID (it is in the group's line and in
+`result.signers`) with the people you expect, as you would for any signer.
+`result.notChecked` says this (`group_member_identity`) whenever a proof has
+groups. And a member with no key (an email
 link, or a link from the sender) signed nothing that names the group: BKey's
 record of that signing does not carry the rule. Both are in
 `result.notChecked` when they apply. A document with no group has no

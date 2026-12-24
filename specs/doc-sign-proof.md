@@ -452,7 +452,10 @@ A checker must:
    payload has `quorum` and whom no group lists, a listed signer whose payload
    has none, and any `quorum` in a proof with no `groups`, all fail. The last
    is what stops `groups` being cut out to pass a threshold document off as
-   one that listed everyone.
+   one that listed everyone. A `payload.quorum` that matches but has a
+   member other than those four is not a pass either: what the signer signed
+   may be a rule the checker does not know. Report that signer as unknown and
+   do not count them.
 5. Count, for each group, the `signed` ids whose entry in `signers` passes
    every check, this one included. The group is met only when that count is at
    least `threshold`. Do not read `met` for this. A proof whose `met` is
@@ -487,9 +490,16 @@ What the file cannot show:
   group's rule. BKey's record of such a signing does not name the group, its
   threshold or its size. A group whose counted members all signed that way
   has a threshold and size that are the proof's word alone.
-- That the keys counted belong to the people the sender put in the group.
-  The proof names a member only by `signerId`. Rule 6 makes one key, DID or
-  address count once; one person holding two of them counts twice.
+- **That a signer counted toward a group was a member of it, and that the
+  signers counted are different people.** The proof names a member only by
+  `signerId`, and a signed request names the envelope, the document and the
+  group's rule but neither the `signerId` nor a list of members. Anyone
+  holding the PDF can make a key, sign such a request and list it under a
+  seat nobody signed for; a DID named after its key binds offline. A 2-of-3
+  group with one real signature then reads as met. Rule 6 makes one key, DID
+  or address count once; it does not stop two keys. A checker must say that
+  membership is not checked whenever it reports a group, and show each
+  counted signer's DID.
 - Which signers in no group were required. That is unchanged (section 9).
   The same signer may appear there under two ids (the server refuses the same
   DID or address twice when the envelope is made, not a DID and an address of

@@ -1,5 +1,5 @@
 {
-  "note": "Files in this directory are copies. Do not edit them: copy them again from the source and update this record. src/fixtures.test.ts fails when a copy differs from what is recorded here.",
+  "note": "Files in this directory are checked by src/fixtures.test.ts against what is recorded here. `files` are byte copies: do not edit them, copy them again from the source and update this record. `derived` are written here from the values of the source files named, not copied: the test fails when one differs from its recorded sha256, so a change to one is a change to this record too, and it checks the named sources' git blob ids against a checkout when one is given.",
   "files": [
     {
       "file": "doc-signing-field-values-hash-v2.json",
@@ -16,6 +16,7 @@
   "derived": [
     {
       "file": "doc-signing-quorum-proof-groups.json",
+      "sha256": "0dfb014850db2d1591a46f134ab91bb57dadd24e2c449a7b31c775b5c2470f54",
       "note": "Not a byte copy: the server has no vector file for signer groups, only tests whose signatures are placeholders. This file holds the values of those tests: the people, the `groups` member the proof must have for them, the `quorum` member of a group member's signed request, and the summary lines of the public check. src/groups.test.ts signs real requests for these people.",
       "repository": "bkeyID/bkey-id-backend",
       "pullRequest": 1154,

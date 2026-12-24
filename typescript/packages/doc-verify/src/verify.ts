@@ -721,7 +721,7 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     const counted = new Set(groups.flatMap((group) => group.signed));
     notChecked.push({
       code: 'group_member_identity',
-      text: 'That the members counted are the people the sender put in the group. The proof names a member only by a row id. What was checked is that no two counted members are one signer: no two share a DID, a key, or (for a member with no key) the address in BKey\'s record. Two keys, or two addresses, held by one person count as two.',
+      text: 'That a signer counted toward a group was a member of it, and that the signers counted are different people. Nothing in the file shows either: the proof names a member only by a row id, and anyone holding the PDF can make a key, sign a request that names this envelope, document and group, and list it under a seat nobody signed for. What was checked is only that no two counted signers share a DID, a key, or (for a signer with no key) the address in BKey\'s record. Compare each counted signer\'s DID with the people you expect.',
     });
     if (signers.some((s) => (s.assurance === 'email_link' || s.assurance === 'embedded_sender_vouched') && counted.has(s.signerId))) {
       notChecked.push({

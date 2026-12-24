@@ -181,6 +181,16 @@ export function readGroups(raw: unknown, signerIds: ReadonlySet<string>): Groups
 /** An entry signed with the signer's own key: the only kind whose request names a group. */
 const signedWithOwnKey = (entry: Json) => entry.assurance === 'device_key' || entry.assurance === undefined;
 
+/** What a member's signed request says of their group: these members and no others. */
+const QUORUM_MEMBERS = ['groupId', 'groupName', 'threshold', 'size'];
+
+const UNKNOWN_RULE: Finding = {
+  status: 'unverifiable',
+  reason: 'groups_unsupported',
+  detail:
+    'What this signer signed about their signer group says something this package does not know, which could change the rule they signed under. They are not counted.',
+};
+
 const MISMATCH: Finding = {
   status: 'invalid',
   reason: 'quorum_mismatch',
@@ -196,7 +206,9 @@ const MISMATCH: Finding = {
  * here, and a request that names a group is a mismatch: the list was removed.
  *
  * Returns the signers, with every signer this fails marked `invalid`
- * (`quorum_mismatch`) unless they were `invalid` already.
+ * (`quorum_mismatch`) unless they were `invalid` already, and a signer whose
+ * signed rule matches but carries a member this package does not know marked
+ * `unverifiable` (`groups_unsupported`): never counted, never a pass.
  */
 export function bindSignersToGroups(
   groups: readonly StatedGroup[],
@@ -220,7 +232,15 @@ export function bindSignersToGroups(
       rule.groupName === group.name &&
       rule.threshold === group.threshold &&
       rule.size === group.size;
-    return holds ? withGroup : { ...withGroup, ...MISMATCH, keyBinding: null, fields: [] };
+    if (!holds) return { ...withGroup, ...MISMATCH, keyBinding: null, fields: [] };
+    // The same hazard as an unknown member of a group in the proof, on the
+    // signed side: a later server could add a weight or a veto here, the
+    // four members above would still match, and the seat would be counted
+    // under a rule this package does not know.
+    if (Object.keys(rule).some((key) => !QUORUM_MEMBERS.includes(key))) {
+      return { ...withGroup, ...UNKNOWN_RULE, keyBinding: null, fields: [] };
+    }
+    return withGroup;
   });
 }
 

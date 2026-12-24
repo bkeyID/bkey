@@ -79,7 +79,11 @@ export type ReasonCode =
   | 'assurance_unknown'
   /** The proof's `groups` is not a list of signer groups, or a group in it is missing a part. */
   | 'groups_malformed'
-  /** A signer group says something this package does not know, which could change what it means. */
+  /**
+   * A signer group in the proof, or what a member signed about their group
+   * (`payload.quorum`), says something this package does not know, which
+   * could change what it means.
+   */
   | 'groups_unsupported'
   /**
    * One member listed twice (in two groups, twice in one, or as signed and
