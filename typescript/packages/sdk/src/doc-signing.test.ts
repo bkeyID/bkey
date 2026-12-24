@@ -11,6 +11,7 @@ import {
   docSigningErrorFromResponse,
   tokenError,
 } from './doc-signing.js';
+import { DOCSIGN_EMBED_SCOPE, type Envelope, type SignerAssurance } from './doc-signing-types.js';
 
 const API = 'https://api.bkey.id';
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
@@ -832,5 +833,286 @@ describe('docSigning.waitForCompletion', () => {
     const err = await done;
     expect(err).toBeInstanceOf(DocSigningError);
     expect((err as DocSigningError).code).toBe('aborted');
+  });
+});
+
+describe('docSigning signer groups', () => {
+  const placements = [{ pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.05 }];
+
+  it('createEnvelope sends groups and each member\'s group unchanged, and reads them back', async () => {
+    const groups = [{ id: 'g1', name: 'Board', threshold: 2, size: 3, signed: 0, stepOrder: 1, status: 'open' }];
+    const mock = stubFetch(json(envelope('draft', { groups, signers: [{ id: 's1', groupId: 'g1' }] })));
+    const input = {
+      documentId: 'doc-1',
+      title: 'Resolution',
+      groups: [{ key: 'board', name: 'Board', threshold: 2 }],
+      signers: ['ada', 'ben', 'cy'].map((name) => ({
+        signerEmail: `${name}@example.com`,
+        group: 'board',
+        placements,
+      })),
+    };
+    const created = await client().docSigning.createEnvelope(input);
+    expect(calls(mock)[0].body).toEqual(input);
+    expect(created.groups).toEqual(groups);
+    expect(created.signers?.[0]?.groupId).toBe('g1');
+  });
+
+  it('surfaces the API\'s refusal reason for a bad group', async () => {
+    stubFetch(apiError(400, 'invalid_argument', 'doc-signing: threshold', 'quorum_threshold'));
+    await expect(
+      client().docSigning.createEnvelope({ documentId: 'd', title: 't', signers: [] }),
+    ).rejects.toMatchObject({ code: 'invalid_argument', status: 400, reason: 'quorum_threshold' });
+  });
+
+  it('sendForSignature passes groups on, and gives the members of a group one step in a sequential envelope', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    const groups = [{ key: 'board', name: 'Board', threshold: 2 }];
+    await client().docSigning.sendForSignature({
+      file: new Uint8Array([1]),
+      filename: 'a.pdf',
+      signingOrder: 'sequential',
+      groups,
+      signers: [
+        'first@x.com',
+        { signerEmail: 'ada@x.com', group: 'board' },
+        { signerEmail: 'ben@x.com', group: 'board' },
+        'between@x.com',
+        { signerEmail: 'cy@x.com', group: 'board' },
+        { signerEmail: 'own@x.com', group: 'other', stepOrder: 9 },
+        { signerEmail: 'follows@x.com', group: 'other' },
+      ],
+    });
+    const body = calls(mock)[1].body as {
+      groups: unknown;
+      signers: { group?: string; stepOrder?: number }[];
+    };
+    expect(body.groups).toEqual(groups);
+    expect(body.signers.map((s) => s.stepOrder)).toEqual([1, 2, 2, 4, 2, 9, 9]);
+    expect(body.signers.map((s) => s.group)).toEqual([
+      undefined,
+      'board',
+      'board',
+      undefined,
+      'board',
+      'other',
+      'other',
+    ]);
+  });
+
+  it('sendForSignature sends no groups member for an envelope without one', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    await client().docSigning.sendForSignature({
+      file: new Uint8Array([1]),
+      filename: 'a.pdf',
+      signers: ['a@x.com'],
+    });
+    const body = calls(mock)[1].body as Record<string, unknown>;
+    expect('groups' in body).toBe(false);
+    expect('allowEmbeddedSigning' in body).toBe(false);
+  });
+
+  it('waitForCompletion stops when a group can no longer reach its threshold, instead of timing out', async () => {
+    const failed = envelope('active', {
+      groups: [{ id: 'g1', name: 'Board', threshold: 2, size: 3, signed: 0, stepOrder: 1, status: 'failed' }],
+    });
+    const mock = stubFetch(json(failed));
+    const err = await client()
+      .docSigning.waitForCompletion(ID)
+      .catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(DocSigningIncompleteError);
+    expect(err).toMatchObject({ reason: 'group_threshold_unreachable', retryable: false });
+    expect((err as DocSigningIncompleteError).message).toContain('"Board" can no longer reach its threshold');
+    expect((err as DocSigningIncompleteError).envelope).toEqual(failed);
+    expect(mock).toHaveBeenCalledOnce();
+  });
+
+  it('waitForCompletion keeps waiting while a group is open, and completes with a group that is met', async () => {
+    vi.useFakeTimers();
+    const group = { id: 'g1', name: 'Board', threshold: 2, size: 3, signed: 1, stepOrder: 1 };
+    const mock = stubFetch(
+      json(envelope('active', { groups: [{ ...group, status: 'open' }] })),
+      json(envelope('completed', { groups: [{ ...group, signed: 2, status: 'met' }] })),
+    );
+    const done = client().docSigning.waitForCompletion(ID, { pollIntervalMs: 500 });
+    await vi.advanceTimersByTimeAsync(600);
+    expect((await done).groups?.[0]?.status).toBe('met');
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it('a voided envelope with a failed group still ends as voided', () => {
+    const err = new DocSigningIncompleteError({
+      ...(envelope('voided') as unknown as Envelope),
+      groups: [{ id: 'g1', name: 'Board', threshold: 2, size: 3, signed: 0, stepOrder: 1, status: 'failed' }],
+    });
+    expect(err.reason).toBe('envelope_voided');
+  });
+});
+
+describe('docSigning embedded signing', () => {
+  const SIGNER = '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
+  const link = {
+    envelopeId: ID,
+    signerId: SIGNER,
+    url: 'https://bkey.id/sign/doc/tok',
+    expiresAt: '2026-12-24T18:05:00.000Z',
+    returnUrl: 'https://app.client.example/done?order=7',
+  };
+
+  it('names the scope the route needs', () => {
+    expect(DOCSIGN_EMBED_SCOPE).toBe('docsign:embed');
+  });
+
+  it('createEmbeddedLink posts to the signer\'s route with the bearer and returns the link', async () => {
+    const mock = stubFetch(json(link));
+    const made = await client().docSigning.createEmbeddedLink(ID, SIGNER, {
+      returnUrl: 'https://app.client.example/done?order=7',
+      expiresInSeconds: 120,
+    });
+    expect(made).toEqual(link);
+    const [call] = calls(mock);
+    expect(call.method).toBe('POST');
+    expect(call.url).toBe(`${API}/v1/doc-signing/envelopes/${ID}/signers/${SIGNER}/embedded-link`);
+    expect(call.headers.Authorization).toBe('Bearer tok');
+    expect(call.body).toEqual({
+      returnUrl: 'https://app.client.example/done?order=7',
+      expiresInSeconds: 120,
+    });
+  });
+
+  it('sends an empty body when nothing is asked for, and only the members the route knows', async () => {
+    const mock = stubFetch(json(link), json(link));
+    await client().docSigning.createEmbeddedLink(ID, SIGNER);
+    // The route's body is strict: a stray member would be refused.
+    await client().docSigning.createEmbeddedLink(ID, SIGNER, {
+      expiresInSeconds: 60,
+      idempotencyKey: 'x',
+    } as never);
+    expect(calls(mock).map((c) => c.body)).toEqual([{}, { expiresInSeconds: 60 }]);
+  });
+
+  it('never repeats a key: every call asks for a new link', async () => {
+    const mock = stubFetch(json(link), json(link));
+    await client().docSigning.createEmbeddedLink(ID, SIGNER);
+    await client().docSigning.createEmbeddedLink(ID, SIGNER);
+    const [first, second] = calls(mock).map((c) => c.headers['X-Idempotency-Key']);
+    expect(first).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second).toMatch(/^[0-9a-f-]{36}$/);
+    expect(first).not.toBe(second);
+  });
+
+  it('encodes both ids into the path', async () => {
+    const mock = stubFetch(json(link));
+    await client().docSigning.createEmbeddedLink('a/b', 'c?d');
+    expect(calls(mock)[0].url).toBe(`${API}/v1/doc-signing/envelopes/a%2Fb/signers/c%3Fd/embedded-link`);
+  });
+
+  it('surfaces each refusal with the API\'s reason', async () => {
+    const refusals: [number, string, string][] = [
+      [404, 'not_found', 'embedded_signing_disabled'],
+      [403, 'permission_denied', 'oauth_client_required'],
+      [404, 'not_found', 'signer_not_found'],
+      [412, 'failed_precondition', 'envelope_not_active'],
+      [412, 'failed_precondition', 'embedded_signing_not_allowed'],
+      [412, 'failed_precondition', 'signer_not_waiting'],
+      [412, 'failed_precondition', 'signer_has_account'],
+      [412, 'failed_precondition', 'signer_not_embeddable'],
+      [400, 'invalid_argument', 'return_url_invalid'],
+      [400, 'invalid_argument', 'return_url_not_allowed'],
+    ];
+    for (const [status, code, reason] of refusals) {
+      stubFetch(apiError(status, code, 'doc-signing: refused', reason));
+      await expect(client().docSigning.createEmbeddedLink(ID, SIGNER)).rejects.toMatchObject({
+        status,
+        code,
+        reason,
+        retryable: false,
+      });
+    }
+    // A 412 whose body is not the API's envelope still reads as a precondition.
+    expect(docSigningErrorFromResponse(412, 'nope').code).toBe('failed_precondition');
+  });
+
+  it('a rate-limited call says how long to wait', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValueOnce(
+        json({ error: { code: 'resource_exhausted', message: 'too many embedded links' } }, 429, {
+          'Retry-After': '12',
+        }),
+      ),
+    );
+    await expect(client().docSigning.createEmbeddedLink(ID, SIGNER)).rejects.toMatchObject({
+      code: 'resource_exhausted',
+      retryAfterSeconds: 12,
+    });
+  });
+
+  it('createEnvelope sends deliverBy and allowEmbeddedSigning unchanged', async () => {
+    const mock = stubFetch(json(envelope('draft', { signers: [{ id: SIGNER, deliverBy: 'embedded' }] })));
+    const input = {
+      documentId: 'doc-1',
+      title: 'Order form',
+      allowEmbeddedSigning: true,
+      signers: [
+        {
+          signerEmail: 'buyer@example.com',
+          deliverBy: 'embedded' as const,
+          placements: [{ pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.05 }],
+        },
+      ],
+    };
+    const created = await client().docSigning.createEnvelope(input);
+    expect(calls(mock)[0].body).toEqual(input);
+    expect(created.signers?.[0]?.deliverBy).toBe('embedded');
+  });
+
+  it('sendForSignature carries deliverBy on a signer and allowEmbeddedSigning on the envelope', async () => {
+    const mock = stubFetch(
+      json({ id: 'doc-1', pageCount: 1 }),
+      json(envelope('draft')),
+      json(envelope('active')),
+    );
+    await client().docSigning.sendForSignature({
+      file: new Uint8Array([1]),
+      filename: 'a.pdf',
+      allowEmbeddedSigning: false,
+      signers: [{ signerEmail: 'buyer@example.com', deliverBy: 'email' }],
+    });
+    const body = calls(mock)[1].body as { allowEmbeddedSigning: boolean; signers: { deliverBy: string }[] };
+    expect(body.allowEmbeddedSigning).toBe(false);
+    expect(body.signers[0].deliverBy).toBe('email');
+  });
+
+  it('verify reads who identified an embedded signer, and the groups', async () => {
+    stubFetch(
+      json({
+        verified: true,
+        signers: [
+          {
+            status: 'signed',
+            signatureValid: true,
+            assurance: 'embedded_sender_vouched',
+            identifiedBy: 'Olive Owner',
+            identityStatement: 'Identified by Olive Owner, not by BKey',
+            group: 'Board',
+          },
+        ],
+        groups: [{ name: 'Board', threshold: 1, size: 2, met: true, signed: ['Ben'], notSigned: [], summary: '1 of 2 required; 1 signed (Ben)' }],
+      }),
+    );
+    const result = await client().docSigning.verify(ID);
+    const assurance: SignerAssurance | null | undefined = result.signers[0].assurance;
+    expect(assurance).toBe('embedded_sender_vouched');
+    expect(result.signers[0].identityStatement).toBe('Identified by Olive Owner, not by BKey');
+    expect(result.groups?.[0]?.summary).toBe('1 of 2 required; 1 signed (Ben)');
   });
 });

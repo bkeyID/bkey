@@ -21,7 +21,41 @@ export const TERMINAL_ENVELOPE_STATUSES: readonly EnvelopeStatus[] = [
   'failed',
 ];
 
-export type SignerStatus = 'pending' | 'notified' | 'signed' | 'rejected' | 'expired';
+/**
+ * `not_needed`: a member of a signer group that closed before they answered.
+ * Not a decline and not an expiry; they can no longer sign.
+ */
+export type SignerStatus =
+  | 'pending'
+  | 'notified'
+  | 'signed'
+  | 'rejected'
+  | 'expired'
+  | 'not_needed';
+
+/**
+ * How a signer is asked. `email` (the default): BKey sends the request, and
+ * reminders. `embedded`: BKey sends them no email at all; your product shows
+ * them the signing page from a link made with `createEmbeddedLink`.
+ */
+export type SignerDelivery = 'email' | 'embedded';
+
+/**
+ * The OAuth scope for embedded signing: `createEmbeddedLink`, and creating an
+ * envelope with a signer whose `deliverBy` is `embedded`. No other scope
+ * implies it, `docsign:send` included, and only an OAuth client can hold it.
+ */
+export const DOCSIGN_EMBED_SCOPE = 'docsign:embed';
+
+/**
+ * How a signature was made, as the public check reports it. `device_key`: the
+ * signer's own key, on their phone. `email_link`: from a link sent to their
+ * address, so someone with access to that mailbox signed.
+ * `embedded_sender_vouched`: from a link the sender's product showed them;
+ * nobody showed control of a key or a mailbox, the sender vouches for who
+ * signed, and BKey did not check. Never show the last as either of the others.
+ */
+export type SignerAssurance = 'device_key' | 'email_link' | 'embedded_sender_vouched';
 export type SignerRole = 'signer' | 'viewer' | 'cc';
 export type SigningOrder = 'parallel' | 'sequential';
 export type PlacementType = 'signature' | 'initials' | 'date';
@@ -50,8 +84,52 @@ export interface SignerInput {
   role?: SignerRole;
   /** Step in a sequential envelope, from 1. Defaults to 1. */
   stepOrder?: number;
+  /**
+   * The `key` of the signer group (`CreateEnvelopeInput.groups`) this signer
+   * is a member of. A member's role must be `signer`, and all members of one
+   * group share one `stepOrder`.
+   */
+  group?: string;
+  /**
+   * `embedded`: no request or reminder email goes to this signer; make their
+   * link with `createEmbeddedLink`. Only for a signer given by email, with the
+   * role `signer`, and only from an OAuth client holding `docsign:embed`.
+   */
+  deliverBy?: SignerDelivery;
   /** At least one; the API rejects a signer with none. */
   placements: Placement[];
+}
+
+/**
+ * A group of an envelope's signers of which any `threshold` must sign ("any 2
+ * of these 3"). The document completes when every signer in no group has
+ * signed and every group has reached its threshold.
+ */
+export interface SignerGroupInput {
+  /** Ties signers to this group inside the request (`SignerInput.group`). Not stored. */
+  key: string;
+  /** Shown to signers and in the proof. One line, at most 100 characters, unique in the envelope. */
+  name: string;
+  /** How many members must sign: at least 1, at most the number of members. */
+  threshold: number;
+}
+
+/** A signer group as read back. Present only on an envelope that has one. */
+export interface EnvelopeGroup {
+  id: string;
+  name: string;
+  threshold: number;
+  /** How many members the group was created with. */
+  size: number;
+  /** How many members have signed so far. */
+  signed: number;
+  stepOrder: number;
+  /**
+   * `met`: the threshold was reached; members who had not answered are now
+   * `not_needed`. `failed`: too few members can still sign, so the envelope
+   * can never complete; it stays `active` until it is voided or expires.
+   */
+  status: 'open' | 'met' | 'failed';
 }
 
 /**
@@ -92,6 +170,10 @@ export interface EnvelopeSigner {
   notifiedAt: string | null;
   createdAt: string;
   updatedAt: string;
+  /** The signer group this signer is a member of. Present only on an envelope that has groups. */
+  groupId?: string | null;
+  /** How this signer is asked. Absent from servers without embedded signing. */
+  deliverBy?: SignerDelivery;
   /** Present on `get`; absent on the response to `createEnvelope`. */
   placements?: (Placement & { id: string; signerId: string })[];
 }
@@ -113,6 +195,8 @@ export interface Envelope {
   updatedAt: string;
   /** Present on `createEnvelope` and `get`; absent on `send` and `list`. */
   signers?: EnvelopeSigner[];
+  /** Present only when the envelope has signer groups. */
+  groups?: EnvelopeGroup[];
 }
 
 export interface CreateEnvelopeInput {
@@ -125,8 +209,42 @@ export interface CreateEnvelopeInput {
   /** Defaults to `parallel`. */
   signingOrder?: SigningOrder;
   signers: SignerInput[];
+  /** Signer groups: any `threshold` of a group's members must sign. At most 5, each of 2 to 20 members. */
+  groups?: SignerGroupInput[];
+  /**
+   * `false`: no embedded signing link can ever be made for this envelope.
+   * Cannot be combined with a signer whose `deliverBy` is `embedded`.
+   */
+  allowEmbeddedSigning?: boolean;
   /** 1–365. The server's default (30) applies when omitted. */
   expiresInDays?: number;
+}
+
+export interface CreateEmbeddedLinkInput {
+  /**
+   * Where the signing page sends the signer afterwards. `https`, and on the
+   * origin of one of your OAuth client's registered redirect URIs. It comes
+   * back with `event` (`signed`, `declined` or `expired`) and `envelopeId`
+   * set. It proves nothing: anyone can open it. Learn the outcome from the
+   * `signer.signed` / `signer.rejected` webhook, or by reading the envelope.
+   */
+  returnUrl?: string;
+  /** How long the link works: 30 to 900 seconds, default 300. Never past the envelope's expiry. */
+  expiresInSeconds?: number;
+}
+
+/**
+ * A short-lived signing link for one signer. `url` is that signer's whole
+ * credential until it expires or they answer: send their browser there (a
+ * top-level navigation; the page refuses to be framed) and keep it out of
+ * logs, analytics and caches.
+ */
+export interface EmbeddedLink {
+  envelopeId: string;
+  signerId: string;
+  url: string;
+  expiresAt: string;
+  returnUrl: string | null;
 }
 
 export interface UploadDocumentInput {
@@ -180,10 +298,39 @@ export interface VerifiedSigner {
   /** `null` when this row has nothing to check (a viewer, or a signer who has not signed). */
   signatureValid: boolean | null;
   signatureFailure: string | null;
+  /** How they signed. `null` when no signature of theirs checks. Absent from older servers. */
+  assurance?: SignerAssurance | null;
+  /**
+   * Only when `assurance` is `embedded_sender_vouched`: the sender who vouches
+   * for who this signer was. BKey did not identify them.
+   */
+  identifiedBy?: string;
+  /** Only then: "Identified by <sender>, not by BKey". Show it wherever you show this signer. */
+  identityStatement?: string;
+  /** The name of the signer group this signer is a member of, if any. */
+  group?: string;
+}
+
+/** A signer group as the public check reports it, counted from the signatures that check. */
+export interface VerifiedGroup {
+  name: string;
+  threshold: number;
+  size: number;
+  /** Whether at least `threshold` members' signatures check. */
+  met: boolean;
+  /** Names of the members whose signature checks. */
+  signed: string[];
+  /** The members who are not signers of this document, and why. */
+  notSigned: { name: string | null; outcome: 'not_needed' | 'declined' | 'did_not_sign' }[];
+  /** One line for a person: "2 of 3 required; 2 signed (Ada and Ben)". */
+  summary: string;
 }
 
 export interface VerificationResult {
-  /** True when the envelope completed, every signer signed, and every signature checks now. */
+  /**
+   * True when the envelope completed, every signer in no group signed, every
+   * signer group reached its threshold, and every signature present checks now.
+   */
   verified: boolean;
   signingRequestBundleId: string;
   title: string | null;
@@ -194,6 +341,8 @@ export interface VerificationResult {
   documentHash: string | null;
   signatureProof: Record<string, unknown>;
   signers: VerifiedSigner[];
+  /** Present only when the envelope had signer groups. */
+  groups?: VerifiedGroup[];
 }
 
 export interface DocSigningCallOptions {
@@ -224,6 +373,10 @@ export interface SendForSignatureInput {
    */
   signingOrder?: SigningOrder;
   signers: SignerShorthand[];
+  /** Signer groups; a signer joins one by `group: <key>`. See `SignerGroupInput`. */
+  groups?: SignerGroupInput[];
+  /** See `CreateEnvelopeInput.allowEmbeddedSigning`. */
+  allowEmbeddedSigning?: boolean;
   expiresInDays?: number;
 }
 

@@ -27,6 +27,8 @@ Published package is still 0.2.0. Ships together with the 0.2.1 notes further do
   - Failures are a `DocSigningError` with the API's `code`, the HTTP `status`, and a `reason` such as `envelope_not_found`, `not_draft` or `file_too_large`.
 - `list` returns `{ items, nextCursor }`. The API has no cursor yet, so `nextCursor` is `null` today.
 - `downloadUrl` links to the PDF as uploaded. The API does not serve the signed copy yet; it reaches the owner and the signers by email on completion.
+- **Signer groups ("any M of these N").** `groups` on `createEnvelope` and `sendForSignature`, `group` on a signer, `envelope.groups` and `signer.groupId` on read, the signer status `not_needed`, and `groups` / `group` on `verify`. In a sequential `sendForSignature`, members of one group share a step. `waitForCompletion` rejects with `reason: 'group_threshold_unreachable'` when a group can no longer reach its threshold, instead of waiting for the timeout. The server feature is behind a flag (bkey-id-backend #1149 to #1154); until it is on, a request with a group is refused with `quorum_disabled`.
+- **Embedded signing.** `createEmbeddedLink(envelopeId, signerId, { returnUrl?, expiresInSeconds? })` returns a short-lived signing link for one signer; `deliverBy: 'embedded'` on a signer and `allowEmbeddedSigning` on the envelope; `DOCSIGN_EMBED_SCOPE` (`docsign:embed`); `assurance`, `identifiedBy` and `identityStatement` on `verify`'s signers. Every call makes a new link, so it takes no `idempotencyKey`. A signature made through such a link is recorded as "Identified by <sender>, not by BKey". The server feature is behind a flag (bkey-id-backend #1155 to #1158).
 
 ## `@bkey/cli` 0.3.1 — 2026-09-04
 
@@ -134,6 +136,7 @@ Published package is still 0.3.0.
 
 ### Added
 
+- `bkey docsign status` shows a request's signer groups with their counts, and marks group members and signers reached only through an embedded link. `bkey docsign verify <id>` prints each group's line ("2 of 3 required; 2 signed (Ada and Ben)") and, under a signer who signed from an embedded link, "Identified by <sender>, not by BKey".
 - **`bkey docsign` — send a PDF for signature from the terminal.** `send <file> --signer <email-or-did>` (repeatable; `"Name <address>"` sets the display name; `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait`), `status <id>`, `list`, `void <id>`, `audit <id>`, `download <id> -o file.pdf` and `verify <id> [--file signed.pdf]`. Nothing is signed by the CLI: each signer approves on their own phone. Every command takes `--json` and exits non-zero on failure; `verify` also exits non-zero when a signature does not check or when `--file` matches neither the signed copy nor the original. `verify` is public and needs no login.
   - `download` writes the PDF as uploaded. The API does not serve the signed copy yet; it is emailed to the owner and the signers on completion.
   - `verify` takes the request id. The API cannot look a document up by its hash yet, so a file alone is not enough; `--file` compares the file's SHA-256 with the fingerprints of the id given.
