@@ -416,9 +416,10 @@ async function checkSigner(
   } satisfies Partial<SignerResult>;
 
   if (entry.assurance === 'email_link') {
-    // BKey's record names no DID or key for this signer, and the entry's are
-    // unsigned: a forged PDF could put anyone's there. Show none.
-    const guest = { ...base, signerDid: null, verificationMethod: null };
+    // BKey's record names no DID or key for this signer, and the entry's DID,
+    // key and time are unsigned: a forged PDF could put anything there. Show
+    // none; a valid record gives the time.
+    const guest = { ...base, signerDid: null, verificationMethod: null, signedAt: null };
     if (!options.serverKeys) {
       return {
         ...guest,

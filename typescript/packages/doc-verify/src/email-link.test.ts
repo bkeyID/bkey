@@ -174,7 +174,7 @@ describe('a signer who signed from an email link', () => {
     // Nor when the record could not be checked.
     for (const options of [{}, { serverKeys: [] }]) {
       const unchecked = await check([forged], options);
-      expect(unchecked.signers[0]).toMatchObject({ status: 'unverifiable', signerDid: null, verificationMethod: null });
+      expect(unchecked.signers[0]).toMatchObject({ status: 'unverifiable', signerDid: null, verificationMethod: null, signedAt: null });
     }
   });
 

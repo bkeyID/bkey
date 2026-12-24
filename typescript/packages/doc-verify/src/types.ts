@@ -137,8 +137,8 @@ export interface SignerResult extends Finding {
   verificationMethod: string | null;
   /**
    * The server's word for when they signed. For a device-key signer no
-   * signature covers it; for a valid email-link signer it is from BKey's
-   * signed record.
+   * signature covers it; for an email-link signer it is from BKey's signed
+   * record, and null until that record has been checked.
    */
   signedAt: string | null;
   /**
