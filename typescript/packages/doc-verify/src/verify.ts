@@ -667,7 +667,7 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   // Also with no group stated: a signer who signed as a member of one is
   // then a signer whose group the proof does not account for.
   const signers = bindSignersToGroups(statedGroups, entries, checkedSigners);
-  const groups: GroupResult[] = settleGroups(statedGroups, signers);
+  const groups: GroupResult[] = settleGroups(statedGroups, signers, entries);
 
   const all: Finding[] = [...signers, ...groups, document];
   // A proof for another envelope than the one asked about is the wrong
@@ -712,17 +712,21 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   if (groups.length > 0) {
     checked.push({
       code: 'groups',
-      text: 'For each signer group: who signed was counted again from the signatures that check and compared with the threshold; what the proof says of the outcome was not relied on. For each member who signed with their own key: that the request they signed names this group, its name, its threshold and its size.',
+      text: 'For each signer group: who signed was counted again from the signatures that check, each distinct signer once, and compared with the threshold; what the proof says of the outcome was not relied on. For each member who signed with their own key: that the request they signed names this group, its name, its threshold and its size.',
     });
     notChecked.push({
       code: 'group_members',
       text: 'Who else was in a signer group. The members listed as not having signed, their names and why (not needed, declined, did not sign) are the proof\'s word; no signature covers them.',
     });
     const counted = new Set(groups.flatMap((group) => group.signed));
-    if (signers.some((s) => s.assurance === 'email_link' && counted.has(s.signerId))) {
+    notChecked.push({
+      code: 'group_member_identity',
+      text: 'That the members counted are the people the sender put in the group. The proof names a member only by a row id. What was checked is that no two counted members are one signer: no two share a DID, a key, or (for a member with no key) the address in BKey\'s record. Two keys, or two addresses, held by one person count as two.',
+    });
+    if (signers.some((s) => (s.assurance === 'email_link' || s.assurance === 'embedded_sender_vouched') && counted.has(s.signerId))) {
       notChecked.push({
         code: 'group_rule_email_link',
-        text: "That a group member who signed from an email link signed under the group's rule. BKey's record of such a signing does not name the group, its threshold or its size; only a member who signed with their own key signed those.",
+        text: "That a group member who holds no key (who signed from an email link, or from a link the sender showed them) signed under the group's rule. BKey's record of such a signing does not name the group, its threshold or its size; only a member who signed with their own key signed those.",
       });
     }
   }

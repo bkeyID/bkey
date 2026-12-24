@@ -128,6 +128,12 @@ its word:
   `invalid` (`group_threshold_not_met`); a threshold reached only with
   signatures that could not be checked is `unverifiable`
   (`group_threshold_unconfirmed`).
+- **Each signer counts once.** What is counted is distinct members, not
+  entries. Two members of a group who share a DID, a key (by its bytes), or,
+  for members with no key, the address in BKey's signed record, are one
+  signer listed twice: the group is `invalid` (`group_member_duplicate`) and
+  the second is in `group.notCounted`. Otherwise one key could sign for two
+  seats and meet "2 of 3" alone.
 - **The rule is the one the members signed.** A member who signed with their
   own key signed a request that names the group, its name, its threshold and
   its size. If the proof states another, or a request names a group and the
@@ -149,8 +155,11 @@ More signatures than the threshold are fine and are counted: "2 of 3 required;
 `invalid`, even if the threshold is met without it.
 
 What stays the proof's word: who the members were who did not sign, and why.
-And a member who signed from an email link signed nothing that names the
-group: BKey's record of that signing does not carry the rule. Both are in
+The proof names a member only by a row id, so that the keys counted belong to
+the people the sender put in the group is not something the file shows: two
+keys held by one person count as two. And a member with no key (an email
+link, or a link from the sender) signed nothing that names the group: BKey's
+record of that signing does not carry the rule. Both are in
 `result.notChecked` when they apply. A document with no group has no
 `result.groups` and is checked exactly as before.
 

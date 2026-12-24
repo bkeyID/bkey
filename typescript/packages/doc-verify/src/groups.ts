@@ -14,7 +14,9 @@
  * - a list that contradicts itself or the signer entries is refused.
  */
 
+import { base64Bytes, toHex, utf8Text } from './bytes.js';
 import { signerLabel } from './format.js';
+import { decodeSigningKey } from './keys.js';
 import type { Finding, GroupOutcome, GroupResult, ReasonCode, SignerResult, Status } from './types.js';
 
 type Json = Record<string, unknown>;
@@ -222,6 +224,40 @@ export function bindSignersToGroups(
   });
 }
 
+/**
+ * What makes a member who signed one person and not another, as far as the
+ * proof can say. Two members who share any of these are one signer listed
+ * twice, whatever their `signerId`s:
+ *
+ * - a member with a key: their DID, and the key itself (its bytes, not its
+ *   spelling). One key signing two requests under two ids is one signer.
+ * - a member with no key (an email link, or a link from the sender): the
+ *   address in BKey's signed record of the signing, by its hash
+ *   (`signerEmailSha256`). That record is signed by BKey for one signer row,
+ *   so the row id and this hash are all that tell two such members apart.
+ *
+ * Null when the entry gives nothing to tell them apart by: such a member is
+ * not counted. Called only for an entry whose own checks passed.
+ */
+function identitiesOf(entry: Json): string[] | null {
+  if (signedWithOwnKey(entry)) {
+    const key = typeof entry.publicKeyMultibase === 'string' ? decodeSigningKey(entry.publicKeyMultibase) : null;
+    if (typeof entry.signerDid !== 'string' || !key) return null;
+    return [`did:${entry.signerDid}`, `key:${key.type}:${toHex(key.raw)}`];
+  }
+  const body = typeof entry.attestationJws === 'string' ? entry.attestationJws.split('.')[1] : undefined;
+  const bytes = body !== undefined && /^[A-Za-z0-9_-]+$/.test(body) ? base64Bytes(body) : null;
+  const text = bytes ? utf8Text(bytes) : null;
+  if (text === null) return null;
+  let mailbox: unknown;
+  try {
+    mailbox = record(JSON.parse(text))?.signerEmailSha256;
+  } catch {
+    return null;
+  }
+  return typeof mailbox === 'string' && mailbox !== '' ? [`mailbox:${mailbox.toLowerCase()}`] : null;
+}
+
 /** "A", "A and B", "A, B and C". */
 function listOf(names: string[]): string {
   if (names.length <= 1) return names[0] ?? '';
@@ -242,19 +278,54 @@ export function groupSummary(threshold: number, size: number, signedNames: strin
 
 /**
  * Each group's outcome, counted from the signers as they were checked (after
- * `bindSignersToGroups`). A member counts only when their own result is
- * `valid`. The proof's `met` cannot make a group pass; a proof that itself
- * says a group fell short is refused, since no document completes that way.
+ * `bindSignersToGroups`). `entries` are the proof's signer entries, in the
+ * order of `signers`.
+ *
+ * What is counted is distinct members, not entries: a member counts only when
+ * their own result is `valid` and no member counted before them in the group
+ * is the same signer (`identitiesOf`). A group in which one signer stands as
+ * two members is `invalid` whatever else it holds. The proof's `met` cannot
+ * make a group pass; a proof that itself says a group fell short is refused,
+ * since no document completes that way.
  */
-export function settleGroups(groups: readonly StatedGroup[], signers: readonly SignerResult[]): GroupResult[] {
-  const byId = new Map(signers.map((signer) => [signer.signerId, signer]));
+export function settleGroups(
+  groups: readonly StatedGroup[],
+  signers: readonly SignerResult[],
+  entries: readonly Json[],
+): GroupResult[] {
+  const byId = new Map(signers.map((signer, index) => [signer.signerId, { signer, entry: entries[index]! }]));
   return groups.map((group) => {
     const listed = group.signed.map((id) => byId.get(id)!);
-    const counted = listed.filter((signer) => signer.status === 'valid');
-    const unconfirmed = listed.filter((signer) => signer.status === 'unverifiable');
+    const counted: SignerResult[] = [];
+    const seen = new Set<string>();
+    let sameSignerTwice = false;
+    let indistinct = false;
+    for (const { signer, entry } of listed) {
+      if (signer.status !== 'valid') continue;
+      const identities = identitiesOf(entry);
+      if (identities === null) {
+        indistinct = true;
+        continue;
+      }
+      if (identities.some((identity) => seen.has(identity))) {
+        sameSignerTwice = true;
+        continue;
+      }
+      for (const identity of identities) seen.add(identity);
+      counted.push(signer);
+    }
+    const unconfirmed = listed.filter(({ signer }) => signer.status === 'unverifiable');
     const met = counted.length >= group.threshold;
     let finding: Finding;
-    if (met && group.met) {
+    if (sameSignerTwice || indistinct) {
+      finding = {
+        status: 'invalid',
+        reason: 'group_member_duplicate',
+        detail: sameSignerTwice
+          ? 'One signer is listed in this group as more than one member: the same DID, the same key, or the same address signed under two ids. Each member counts once.'
+          : 'A member of this group gives nothing to tell them apart from another member by, so they cannot be counted as one.',
+      };
+    } else if (met && group.met) {
       finding = { status: 'valid' };
     } else if (met) {
       finding = {
@@ -283,7 +354,7 @@ export function settleGroups(groups: readonly StatedGroup[], signers: readonly S
       size: group.size,
       met,
       signed: counted.map((signer) => signer.signerId),
-      notCounted: listed.filter((signer) => signer.status !== 'valid').map((signer) => signer.signerId),
+      notCounted: listed.filter(({ signer }) => !counted.includes(signer)).map(({ signer }) => signer.signerId),
       notSigned: group.notSigned,
       summary: groupSummary(group.threshold, group.size, counted.map(signerLabel)),
     };

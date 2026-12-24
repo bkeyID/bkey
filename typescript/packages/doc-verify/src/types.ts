@@ -81,7 +81,11 @@ export type ReasonCode =
   | 'groups_malformed'
   /** A signer group says something this package does not know, which could change what it means. */
   | 'groups_unsupported'
-  /** One member listed twice (in two groups, twice in one, or as signed and not signed), or two groups with one id. */
+  /**
+   * One member listed twice (in two groups, twice in one, or as signed and
+   * not signed), two groups with one id, or one signer standing as two
+   * members of a group: the same DID, key or address under two ids.
+   */
   | 'group_member_duplicate'
   /** A group counts as signed a member who has no entry in the proof's `signers`. */
   | 'group_member_unknown'
@@ -239,9 +243,13 @@ export interface GroupResult extends Finding {
   size: number;
   /** Whether `signed` holds at least `threshold` members. Counted, not the proof's `met`. */
   met: boolean;
-  /** `signerId`s of the members whose signature checks. Only these count. */
+  /** `signerId`s of the distinct members whose signature checks. Only these count. */
   signed: string[];
-  /** `signerId`s the proof lists as signed whose signature did not check, or could not be checked. */
+  /**
+   * `signerId`s the proof lists as signed that were not counted: the
+   * signature did not check or could not be checked, or the signer is one
+   * already counted under another id.
+   */
   notCounted: string[];
   /**
    * The members who are not signers of this document, and why. The proof's

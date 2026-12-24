@@ -10,7 +10,7 @@
 import { createSign, generateKeyPairSync } from 'node:crypto';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ed25519Key } from '../test/keys.js';
-import { ENVELOPE_ID, proofOf, sha256, signerEntry, type Entry } from '../test/proofs.js';
+import { ENVELOPE_ID, proofOf, resign, sha256, signerEntry, type Entry } from '../test/proofs.js';
 import { blankPdf, fixtureJson, pdfWithProof } from '../test/support.js';
 import type { ServerKey } from './attestation.js';
 import { main, type CliIo } from './cli.js';
@@ -332,19 +332,35 @@ describe('a group member who signed from an email link', () => {
   const { privateKey, publicKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const serverKeys = [{ ...publicKey.export({ format: 'jwk' }), kid: 'server-1', use: 'sig', alg: 'RS256' } as ServerKey];
   const b64 = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const guest = () => {
+  const guest = (signerId = 'signer-ben', email = 'ben@example.test', typedName = 'Ben') => {
     const signedPart = `${b64({ alg: 'RS256', kid: 'server-1', typ: 'bkey-docsign-guest+jws' })}.${b64({
       signingRequestBundleId: ENVELOPE_ID,
-      signerId: 'signer-ben',
+      signerId,
       documentHash,
-      signerEmailSha256: sha256('ben@example.test'),
-      typedName: 'Ben',
+      signerEmailSha256: sha256(email),
+      typedName,
       method: 'email_link',
       signedAt: '2026-12-22T17:05:00.000Z',
     })}`;
     const attestationJws = `${signedPart}.${createSign('RSA-SHA256').update(signedPart).sign(privateKey).toString('base64url')}`;
-    return { assurance: 'email_link', signerId: 'signer-ben', signerDid: null, typedName: 'Ben', attestationJws };
+    return { assurance: 'email_link', signerId, signerDid: null, typedName, attestationJws };
   };
+
+  it('counts one mailbox once, under however many ids, and two mailboxes as two', async () => {
+    // BKey's own records, both real: one address answered for two seats.
+    const twice = await check([guest('signer-ada', 'ben@example.test', 'Ada'), guest(), dee], vectors.groups, { serverKeys });
+    expect(brief(twice)).toEqual(['invalid', 'group_member_duplicate', ['valid:-', 'valid:-', 'valid:-']]);
+    expect(twice.groups![0]).toMatchObject({
+      status: 'invalid',
+      reason: 'group_member_duplicate',
+      met: false,
+      signed: ['signer-ada'],
+      notCounted: ['signer-ben'],
+    });
+    const two = await check([guest('signer-ada', 'ada@example.test', 'Ada'), guest(), dee], vectors.groups, { serverKeys });
+    expect(brief(two)).toEqual(['valid', undefined, ['valid:-', 'valid:-', 'valid:-']]);
+    expect(two.groups![0]).toMatchObject({ status: 'valid', met: true, signed: ['signer-ada', 'signer-ben'] });
+  });
 
   it("counts on BKey's record, and says that record does not name the group's rule", async () => {
     const result = await check([ada, guest(), dee], vectors.groups, { serverKeys });
@@ -367,5 +383,106 @@ describe('a forger with their own key', () => {
     const result = await check([ada, mallory, dee], [{ ...board(), threshold: 1 }]);
     expect(result.status).toBe('invalid');
     expect(result.signers.map((s) => s.reason)).toEqual(['quorum_mismatch', undefined, undefined]);
+  });
+});
+
+describe('one signer cannot be two members', () => {
+  const seat = (signerId: string, key = ed25519Key(), did?: string) =>
+    signerEntry({ documentHash, signerId, key, did, quorum: vectors.quorum });
+  /** The same seat signed again by the same key over a payload that differs, so the two entries are not copies. */
+  const again = (entry: Entry, key: ReturnType<typeof ed25519Key>, name: string) =>
+    resign(entry, key, (payload) => {
+      payload.signerName = name;
+    });
+
+  it('is invalid when one key signs for two seats: 2 of 3 is not met by one signer alone', async () => {
+    // No honest member signed. Mallory has one key, takes two seats under
+    // the group's own public rule, and lists both as signed.
+    const mallory = ed25519Key();
+    const first = seat('signer-ada', mallory);
+    const second = again(seat('signer-ben', mallory), mallory, 'Ben');
+    expect(second.signedMessage).not.toBe(first.signedMessage);
+    const result = await check([first, second], vectors.groups);
+    // Each entry is a sound signature in itself.
+    expect(brief(result)).toEqual(['invalid', 'group_member_duplicate', ['valid:-', 'valid:-']]);
+    expect(result.groups![0]).toMatchObject({
+      status: 'invalid',
+      reason: 'group_member_duplicate',
+      met: false,
+      signed: ['signer-ada'],
+      notCounted: ['signer-ben'],
+    });
+    expect(result.groups![0]!.summary).toBe(`2 of 3 required; 1 signed (${first.signerDid}); not reached`);
+    expect(formatResult(result)[0]).toBe('This PDF: INVALID (group_member_duplicate)');
+  });
+
+  it('is invalid even when the threshold is met without the second seat', async () => {
+    const key = ed25519Key();
+    const one = seat('signer-ben', key);
+    const two = again(seat('signer-cy', key), key, 'Cy');
+    const result = await check([ada, one, two, dee], [{ ...board(), signed: ['signer-ada', 'signer-ben', 'signer-cy'], notSigned: [] }]);
+    expect(result.status).toBe('invalid');
+    expect(result.groups![0]).toMatchObject({ reason: 'group_member_duplicate', met: true, signed: ['signer-ada', 'signer-ben'], notCounted: ['signer-cy'] });
+  });
+
+  it('knows one key under two DIDs, and one DID under two keys', async () => {
+    const key = ed25519Key();
+    const other = ed25519Key();
+    const own = seat('signer-ada', key);
+    // A second DID whose document lists the same key.
+    const alias = 'did:bkey:zAlias';
+    const aliased = again(seat('signer-ben', key, alias), key, 'Ben');
+    const resolveDid = async (did: string) => ({
+      id: did,
+      verificationMethod: [
+        { id: `${did}#key-0`, publicKeyMultibase: key.publicKeyMultibase },
+        { id: `${did}#key-0`, publicKeyMultibase: other.publicKeyMultibase },
+      ],
+      assertionMethod: [`${did}#key-0`],
+    });
+    const sameKey = await check([own, aliased], vectors.groups, { resolveDid });
+    expect(sameKey.signers.map((s) => [s.status, s.keyBinding])).toEqual([['valid', 'self_certifying'], ['valid', 'resolved']]);
+    expect(sameKey.groups![0]).toMatchObject({ status: 'invalid', reason: 'group_member_duplicate', signed: ['signer-ada'] });
+    // The same DID again, signing with another key its document lists.
+    const rekeyed = again(seat('signer-ben', other, own.signerDid), other, 'Ben');
+    const sameDid = await check([own, rekeyed], vectors.groups, { resolveDid });
+    expect(sameDid.signers.map((s) => s.status)).toEqual(['valid', 'valid']);
+    expect(sameDid.groups![0]).toMatchObject({ status: 'invalid', reason: 'group_member_duplicate', signed: ['signer-ada'] });
+  });
+
+  it('still refuses the same id twice, and a signer who is no member', async () => {
+    const sameId = await check(signed, [{ ...board(), signed: ['signer-ada', 'signer-ada'], notSigned: [] }]);
+    expect([sameId.status, sameId.reason]).toEqual(['invalid', 'group_member_duplicate']);
+    // Dee signed a request that names no group: counted into one, she does not count.
+    const outsider = await check([ada, dee], [{ ...board(), signed: ['signer-ada', 'signer-dee'] }]);
+    expect(outsider.status).toBe('invalid');
+    expect(outsider.groups![0]).toMatchObject({ met: false, signed: ['signer-ada'], notCounted: ['signer-dee'] });
+  });
+
+  it('does not hold a member to the key of a signer outside the group', async () => {
+    const key = ed25519Key();
+    const member = seat('signer-ben', key);
+    const outside = again(signerEntry({ documentHash, signerId: 'signer-dee', key }), key, 'Dee');
+    const result = await check([ada, member, outside], vectors.groups);
+    expect(result.groups![0]).toMatchObject({ status: 'valid', met: true });
+  });
+
+  it('says what the count does not show', async () => {
+    const result = await check(signed, vectors.groups);
+    expect(result.notChecked.map((c) => c.code)).toContain('group_member_identity');
+  });
+});
+
+describe('signers in no group', () => {
+  it('reports one key under two ids as two entries naming one DID: the proof never said how many had to sign', async () => {
+    const key = ed25519Key();
+    const first = signerEntry({ documentHash, signerId: 'row-1', key });
+    const second = resign(signerEntry({ documentHash, signerId: 'row-2', key }), key, (payload) => {
+      payload.signerName = 'Again';
+    });
+    const result = await check([first, second], undefined);
+    expect(brief(result)).toEqual(['valid', undefined, ['valid:-', 'valid:-']]);
+    expect(result.signers[0]!.signerDid).toBe(result.signers[1]!.signerDid);
+    expect(result.notChecked.map((c) => c.code)).toContain('everyone_signed');
   });
 });

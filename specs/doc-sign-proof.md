@@ -458,7 +458,15 @@ A checker must:
    least `threshold`. Do not read `met` for this. A proof whose `met` is
    `false` is refused whatever the count: the server never completes a
    document with a group that fell short.
-6. Report `notSigned` as people who did not sign, with the outcome, never
+6. Count each signer once. Among the entries counted for one group, no two
+   may be the same signer under two `signerId`s: the same `signerDid`; the
+   same key (compare the decoded key bytes, not the multibase string); or,
+   for entries with no key (sections 8 and 8.1), the same `signerEmailSha256`
+   in BKey's record, compared without regard to letter case. A group with
+   such a pair fails, and the second entry is not counted. Section 3's rule 7
+   only stops a copied entry; it does not stop one key signing two different
+   requests under two ids and meeting "2 of 3" alone.
+7. Report `notSigned` as people who did not sign, with the outcome, never
    among the signers.
 
 More signatures than the threshold are valid and are counted: a phone can
@@ -468,7 +476,7 @@ without it.
 
 The server's rules 2 to 5 are in the quorum specification's "What the
 standalone verifier must learn". Comparing `groupName`, refusing `met: false`,
-refusing more members than `size`, and rule 3 go beyond it;
+refusing more members than `size`, and rules 3 and 6 go beyond it;
 `@bkey/doc-verify` does all of them.
 
 What the file cannot show:
@@ -479,7 +487,18 @@ What the file cannot show:
   group's rule. BKey's record of such a signing does not name the group, its
   threshold or its size. A group whose counted members all signed that way
   has a threshold and size that are the proof's word alone.
+- That the keys counted belong to the people the sender put in the group.
+  The proof names a member only by `signerId`. Rule 6 makes one key, DID or
+  address count once; one person holding two of them counts twice.
 - Which signers in no group were required. That is unchanged (section 9).
+  The same signer may appear there under two ids (the server refuses the same
+  DID or address twice when the envelope is made, not a DID and an address of
+  one account): a checker reports each entry with its DID and counts nothing.
+
+Still to come from the server, to be enforced here when it lands: a record
+for a member with no key that binds the group's rule; `signed` plus
+`notSigned` equal to `size`, every member exactly once; and signed test
+vectors.
 
 Test values:
 [`doc-signing-quorum-proof-groups.json`](../typescript/packages/doc-verify/test/fixtures/doc-signing-quorum-proof-groups.json),
