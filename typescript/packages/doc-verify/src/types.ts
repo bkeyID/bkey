@@ -131,9 +131,15 @@ export interface SignerResult extends Finding {
   signerId: string;
   /** `device_key`, `email_link`, or whatever else the proof says. */
   assurance: string | null;
+  /** Device-key signers only; null for an email-link signer, whose record names no DID. */
   signerDid: string | null;
+  /** Device-key signers only; null for an email-link signer. */
   verificationMethod: string | null;
-  /** The server's word for when they signed; no signature covers it. */
+  /**
+   * The server's word for when they signed. For a device-key signer no
+   * signature covers it; for a valid email-link signer it is from BKey's
+   * signed record.
+   */
   signedAt: string | null;
   /**
    * Email-link signers only: the name they typed, from BKey's signed record.

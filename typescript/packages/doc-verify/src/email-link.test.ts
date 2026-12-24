@@ -155,9 +155,27 @@ describe('a signer who signed from an email link', () => {
     for (const payload of mismatches) {
       expect(brief(await check([guest(jws(payload))]))).toEqual(['invalid', 'attestation_mismatch', ['invalid:attestation_mismatch']]);
     }
-    // An entry whose address was cleared is not compared by address.
-    const cleared = guest(jws(record({ signerEmailSha256: sha256('gone@example.test') })), { signerEmail: undefined });
-    expect((await check([cleared])).status).toBe('valid');
+    // An entry whose address was cleared is not compared by address, nor is an
+    // empty one, as the server skips it.
+    const gone = jws(record({ signerEmailSha256: sha256('gone@example.test') }));
+    expect((await check([guest(gone, { signerEmail: undefined })])).status).toBe('valid');
+    expect((await check([guest(gone, { signerEmail: '' })])).status).toBe('valid');
+  });
+
+  it("shows no DID, key or time from the entry, only the record's", async () => {
+    const forged = guest(jws(record()), {
+      signerDid: 'did:bkey:z6MkCEO',
+      verificationMethod: 'did:bkey:z6MkCEO#k1',
+      signedAt: '1999-01-01T00:00:00Z',
+    });
+    const valid = await check([forged]);
+    expect(brief(valid)).toEqual(['valid', undefined, ['valid:-']]);
+    expect(valid.signers[0]).toMatchObject({ signerDid: null, verificationMethod: null, signedAt: '2026-12-22T17:05:00.000Z' });
+    // Nor when the record could not be checked.
+    for (const options of [{}, { serverKeys: [] }]) {
+      const unchecked = await check([forged], options);
+      expect(unchecked.signers[0]).toMatchObject({ status: 'unverifiable', signerDid: null, verificationMethod: null });
+    }
   });
 
   it('checks their answers against the hash in the record', async () => {

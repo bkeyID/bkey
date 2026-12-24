@@ -416,9 +416,12 @@ async function checkSigner(
   } satisfies Partial<SignerResult>;
 
   if (entry.assurance === 'email_link') {
+    // BKey's record names no DID or key for this signer, and the entry's are
+    // unsigned: a forged PDF could put anyone's there. Show none.
+    const guest = { ...base, signerDid: null, verificationMethod: null };
     if (!options.serverKeys) {
       return {
-        ...base,
+        ...guest,
         ...finding(
           'unverifiable',
           'server_key_required',
@@ -441,16 +444,23 @@ async function checkSigner(
         bad_attestation: finding('invalid', 'bad_attestation', "BKey's record of this signing is missing, or its signature does not verify."),
         attestation_mismatch: finding('invalid', 'attestation_mismatch', "BKey's record of this signing names another envelope, signer or document."),
       };
-      return { ...base, ...explained[attested.failure] };
+      return { ...guest, ...explained[attested.failure] };
     }
     const fields = fieldValuesHold(entry, attested.payload.fieldValuesHash, undefined);
     if (!fields) {
       return {
-        ...base,
+        ...guest,
         ...finding('invalid', 'field_values_mismatch', 'The answers shown for this signer are not the ones in the record of their signing.'),
       };
     }
-    return { ...base, status: 'valid', typedName: attested.payload.typedName as string, fields };
+    // When they signed is the record's word, which is signed, not the entry's.
+    return {
+      ...guest,
+      status: 'valid',
+      signedAt: attested.payload.signedAt as string,
+      typedName: attested.payload.typedName as string,
+      fields,
+    };
   }
   // An entry with no `assurance` is from before email-link signing existed:
   // every signer then signed with their own key.
