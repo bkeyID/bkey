@@ -1,5 +1,6 @@
 // copyright © 2026 bkey inc. all rights reserved.
 
+import type { ServerKey } from './attestation.js';
 import type { ExtractOptions, ExtractReason } from './extract.js';
 import type { FieldType, FieldValue } from './fields.js';
 
@@ -52,6 +53,12 @@ export type ReasonCode =
   | 'key_not_listed'
   /** A signer who signed from an email link: checking BKey's record of it needs BKey's key. */
   | 'server_key_required'
+  /** None of the `serverKeys` given is the one BKey's record was signed with. */
+  | 'server_key_not_found'
+  /** Email-link signer: BKey's record is missing, or its signature does not verify. */
+  | 'bad_attestation'
+  /** Email-link signer: BKey's record names another envelope, signer or document. */
+  | 'attestation_mismatch'
   /** A way of signing this package does not know. */
   | 'assurance_unknown';
 
@@ -92,6 +99,13 @@ export interface VerifyOptions extends ExtractOptions {
   original?: Uint8Array | ArrayBuffer;
   /** Called only for a signer whose key is not the one their DID is named after. */
   resolveDid?: DidResolver;
+  /**
+   * BKey's published keys, for a signer who signed from an email link and so
+   * has no key of their own. Get them from BKey yourself (`fetchBkeyServerKeys`
+   * in `@bkey/doc-verify/network`); the URL a proof names for them is part of
+   * the file being checked and is never used.
+   */
+  serverKeys?: readonly ServerKey[];
 }
 
 /** One answer a signer gave in a box on the document. */
@@ -114,6 +128,11 @@ export interface SignerResult extends Finding {
   verificationMethod: string | null;
   /** The server's word for when they signed; no signature covers it. */
   signedAt: string | null;
+  /**
+   * Email-link signers only: the name they typed, from BKey's signed record.
+   * Null until that record has been checked.
+   */
+  typedName: string | null;
   /**
    * How the key was tied to the DID: it is the key the DID is named after
    * (`self_certifying`), or the DID's document lists it today (`resolved`).

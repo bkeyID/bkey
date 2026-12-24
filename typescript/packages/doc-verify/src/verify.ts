@@ -15,6 +15,7 @@
  * taking BKey's word for it.
  */
 
+import { checkGuestAttestation } from './attestation.js';
 import { base64Bytes, sha256Hex, utf8Bytes } from './bytes.js';
 import { canonicalSha256Hex } from './canonical.js';
 import { extractProof } from './extract.js';
@@ -76,7 +77,9 @@ const ALWAYS_NOT_CHECKED: CheckNote[] = [
 /**
  * Whether the field values an entry shows are the ones its signer signed.
  * `signedHash` is the `fieldValuesHash` in the signed payload; `payloadFields`
- * is the `fields` list the same payload names.
+ * is the `fields` list the same payload names. BKey's record of an email-link
+ * signing names the fields only through the hash: `payloadFields` is then
+ * undefined and that comparison is skipped.
  *
  * A signer who signed no hash must show no fields, hash or salt. One who
  * signed a hash must show the salt and fields that hash to it, and the fields
@@ -143,6 +146,11 @@ function fieldValuesHold(
     return null;
   }
   if (hash !== signedHash) return null;
+  const inOrder = () =>
+    fields
+      .sort((a, b) => a.at[0]! - b.at[0]! || a.at[1]! - b.at[1]! || a.at[2]! - b.at[2]!)
+      .map(({ at: _at, ...field }) => field);
+  if (payloadFields === undefined) return inOrder();
 
   // The same fields as the signed request named, each as it named it.
   if (named.length !== fields.length) return null;
@@ -156,9 +164,7 @@ function fieldValuesHold(
       return null;
     }
   }
-  return fields
-    .sort((a, b) => a.at[0]! - b.at[0]! || a.at[1]! - b.at[1]! || a.at[2]! - b.at[2]!)
-    .map(({ at: _at, ...field }) => field);
+  return inOrder();
 }
 
 /** The part of a DID after `did:bkey:` or `did:key:`: the key it is named after. */
@@ -315,19 +321,46 @@ async function checkSigner(
     signerDid: text(entry.signerDid),
     verificationMethod: text(entry.verificationMethod),
     signedAt: text(entry.signedAt),
+    typedName: null,
     keyBinding: null,
     fields: [],
   } satisfies Partial<SignerResult>;
 
   if (entry.assurance === 'email_link') {
-    return {
-      ...base,
-      ...finding(
-        'unverifiable',
-        'server_key_required',
-        "This signer signed from a link sent to their email address and holds no key. What stands in for their signature is BKey's own signed record, which can only be checked with BKey's published key.",
-      ),
-    };
+    if (!options.serverKeys) {
+      return {
+        ...base,
+        ...finding(
+          'unverifiable',
+          'server_key_required',
+          "This signer signed from a link sent to their email address and holds no key. What stands in for their signature is BKey's own signed record, which can only be checked with BKey's published key. No serverKeys were given.",
+        ),
+      };
+    }
+    const attested = await checkGuestAttestation({
+      jws: entry.attestationJws,
+      keys: options.serverKeys,
+      envelopeId: proof.envelopeId,
+      signerId: base.signerId,
+      documentHash: proof.documentHash,
+      signerEmail: entry.signerEmail,
+    });
+    if (!attested.ok) {
+      const explained: Record<typeof attested.failure, Finding> = {
+        key_not_found: finding('unverifiable', 'server_key_not_found', "BKey's record of this signing was signed with a key that is not among the serverKeys given."),
+        bad_attestation: finding('invalid', 'bad_attestation', "BKey's record of this signing is missing, or its signature does not verify."),
+        attestation_mismatch: finding('invalid', 'attestation_mismatch', "BKey's record of this signing names another envelope, signer or document."),
+      };
+      return { ...base, ...explained[attested.failure] };
+    }
+    const fields = fieldValuesHold(entry, attested.payload.fieldValuesHash, undefined);
+    if (!fields) {
+      return {
+        ...base,
+        ...finding('invalid', 'field_values_mismatch', 'The answers shown for this signer are not the ones in the record of their signing.'),
+      };
+    }
+    return { ...base, status: 'valid', typedName: attested.payload.typedName as string, fields };
   }
   // An entry with no `assurance` is from before email-link signing existed:
   // every signer then signed with their own key.
@@ -476,6 +509,16 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   }
   if (options.original !== undefined) {
     checked.push({ code: 'original_hash', text: "That the original supplied has the SHA-256 the proof and every signer's request name." });
+  }
+  if (signers.some((s) => s.assurance === 'email_link' && s.status === 'valid')) {
+    checked.push({
+      code: 'server_attestation',
+      text: "For each signer who signed from an email link: BKey's signed record of it, with the serverKeys given, and that it names this envelope, signer entry and document hash.",
+    });
+    notChecked.push({
+      code: 'email_link_signer',
+      text: "Anything of an email-link signer's own. They hold no key: \"valid\" for them means BKey's record says someone with access to that mailbox typed that name and agreed. It rests on BKey's word and on the serverKeys you supplied.",
+    });
   }
   if (signers.some((s) => s.keyBinding === 'self_certifying')) {
     notChecked.push({
