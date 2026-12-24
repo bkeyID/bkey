@@ -1,0 +1,170 @@
+// copyright © 2026 bkey inc. all rights reserved.
+
+import type { ServerKey } from './attestation.js';
+import type { ExtractOptions, ExtractReason } from './extract.js';
+import type { FieldType, FieldValue } from './fields.js';
+
+/**
+ * `valid`: every check this package makes was made and passed.
+ * `invalid`: a check was made and failed.
+ * `unverifiable`: a check could not be made (it needs the network, a file
+ * that was not supplied, or a kind of proof this version does not know).
+ * It is never a pass, and it is not a finding against the document either.
+ */
+export type Status = 'valid' | 'invalid' | 'unverifiable';
+
+export type ReasonCode =
+  | ExtractReason
+  /** The proof says it is a version this package does not know (or has none). */
+  | 'proof_version_unsupported'
+  /** A version 2 proof that carries field values: not a version 2 anyone checked. */
+  | 'proof_fields_unexpected'
+  /** A version 3 proof in which no signer has field values. */
+  | 'proof_fields_missing'
+  /** A field of a kind other than text or checkbox. */
+  | 'field_type_unknown'
+  /** More signers than this package reads in one proof. */
+  | 'proof_limits_exceeded'
+  /** Two signer entries with one `signerId`. */
+  | 'signer_duplicate'
+  /** The original supplied does not hash to the proof's `documentHash`. */
+  | 'document_hash_mismatch'
+  /** No original was supplied, so the PDF's content was not tied to what was signed. */
+  | 'original_not_supplied'
+  /** The entry lacks the signature, the signed text, the DID or the key id. */
+  | 'no_signature'
+  /** The signed text is not a document request addressed to this signer's DID. */
+  | 'request_mismatch'
+  /** The signed text does not name this payload, or the payload names another envelope or document. */
+  | 'payload_mismatch'
+  /** The signature does not verify over the signed text with the key in the proof. */
+  | 'bad_signature'
+  /** The field values shown are not the ones the signer signed. */
+  | 'field_values_mismatch'
+  /** The proof holds no public key for this signer. */
+  | 'key_not_in_proof'
+  /** The key is not the one the DID is named after, and no `resolveDid` was given. */
+  | 'did_resolution_required'
+  /** `resolveDid` threw, or returned something that is not this DID's document. */
+  | 'did_resolution_failed'
+  /** `resolveDid` found no document for the DID. */
+  | 'did_not_found'
+  /** The DID's document does not list this key for assertions today. */
+  | 'key_not_listed'
+  /** A signer who signed from an email link: checking BKey's record of it needs BKey's key. */
+  | 'server_key_required'
+  /** None of the `serverKeys` given is the one BKey's record was signed with. */
+  | 'server_key_not_found'
+  /** Email-link signer: BKey's record is missing, or its signature does not verify. */
+  | 'bad_attestation'
+  /** Email-link signer: BKey's record names another envelope, signer or document. */
+  | 'attestation_mismatch'
+  /** A way of signing this package does not know. */
+  | 'assurance_unknown';
+
+export interface Finding {
+  status: Status;
+  /** Present unless `status` is `valid`. */
+  reason?: ReasonCode;
+  /** One plain sentence for a person. Do not parse it. */
+  detail?: string;
+}
+
+/** The parts of a DID document this package reads. */
+export interface DidDocument {
+  id: string;
+  verificationMethod?: {
+    id: string;
+    publicKeyMultibase?: string;
+    revokedAt?: string;
+    [member: string]: unknown;
+  }[];
+  assertionMethod?: unknown[];
+  [member: string]: unknown;
+}
+
+/**
+ * Look a DID up. Return its document, or null when there is none. Throwing
+ * is reported as `did_resolution_failed`. This package never calls the
+ * network itself: this function is the only way it can.
+ */
+export type DidResolver = (did: string) => Promise<DidDocument | null>;
+
+export interface VerifyOptions extends ExtractOptions {
+  /**
+   * The document as it was before signing (the file that was sent out for
+   * signature). Its SHA-256 is what every signer signed. Without it the
+   * result is never `valid`: see `original_not_supplied`.
+   */
+  original?: Uint8Array | ArrayBuffer;
+  /** Called only for a signer whose key is not the one their DID is named after. */
+  resolveDid?: DidResolver;
+  /**
+   * BKey's published keys, for a signer who signed from an email link and so
+   * has no key of their own. Get them from BKey yourself (`fetchBkeyServerKeys`
+   * in `@bkey/doc-verify/network`); the URL a proof names for them is part of
+   * the file being checked and is never used.
+   */
+  serverKeys?: readonly ServerKey[];
+}
+
+/** One answer a signer gave in a box on the document. */
+export interface SignedField {
+  id: string;
+  type: FieldType;
+  label: string | null;
+  value: FieldValue;
+  /** True when the server marked the page as not showing the whole value. */
+  truncated: boolean;
+}
+
+export interface SignerResult extends Finding {
+  /** Position in the proof's `signers` list. */
+  index: number;
+  signerId: string;
+  /** `device_key`, `email_link`, or whatever else the proof says. */
+  assurance: string | null;
+  signerDid: string | null;
+  verificationMethod: string | null;
+  /** The server's word for when they signed; no signature covers it. */
+  signedAt: string | null;
+  /**
+   * Email-link signers only: the name they typed, from BKey's signed record.
+   * Null until that record has been checked.
+   */
+  typedName: string | null;
+  /**
+   * How the key was tied to the DID: it is the key the DID is named after
+   * (`self_certifying`), or the DID's document lists it today (`resolved`).
+   * Null when it was not tied.
+   */
+  keyBinding: 'self_certifying' | 'resolved' | null;
+  /** The answers this signer signed, in reading order. Empty unless they checked out. */
+  fields: SignedField[];
+}
+
+export interface CheckNote {
+  code: string;
+  /** One plain sentence. */
+  text: string;
+}
+
+export interface VerifyResult extends Finding {
+  /** What the proof says about itself. Null when no proof could be read. */
+  proof: {
+    version: number;
+    /** The envelope (`signingRequestBundleId`). */
+    envelopeId: string;
+    /** SHA-256 of the document as it was before signing. */
+    documentHash: string;
+    created: string | null;
+    verificationUrl: string | null;
+  } | null;
+  /** Whether the original supplied is the document the proof names. */
+  document: Finding;
+  signers: SignerResult[];
+  /** What was checked, and passed or failed. */
+  checked: CheckNote[];
+  /** What this result does not tell you. Read it before relying on `valid`. */
+  notChecked: CheckNote[];
+}

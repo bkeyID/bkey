@@ -243,6 +243,65 @@ jobs:
           echo "::error::@bkey/login@$version published WITHOUT a provenance attestation" >&2
           exit 1
 
+  publish-doc-verify:
+    name: Publish @bkey/doc-verify to npm
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    if: startsWith(github.event.release.tag_name, 'doc-verify-v')
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          version: 9
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+          cache: pnpm
+          cache-dependency-path: typescript/pnpm-lock.yaml
+      - name: Tag version must match package.json
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          tag="$TAG"
+          tag_version="${tag#doc-verify-v}"
+          pkg_version=$(node -p "require('./packages/doc-verify/package.json').version")
+          if [ "$tag_version" != "$pkg_version" ]; then
+            echo "Tag $tag implies version $tag_version but packages/doc-verify/package.json is $pkg_version" >&2
+            exit 1
+          fi
+          echo "@bkey/doc-verify $pkg_version matches tag $tag"
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @bkey/doc-verify test
+      - run: pnpm --filter @bkey/doc-verify publish --access public --no-git-checks --provenance
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          # pnpm 9 does not forward --provenance to npm; the env var does reach
+          # it. Both are set so whichever the pnpm version honours wins.
+          NPM_CONFIG_PROVENANCE: "true"
+      - name: Verify provenance attestation attached
+        run: |
+          version=$(node -p "require('./packages/doc-verify/package.json').version")
+          url="https://registry.npmjs.org/-/npm/v1/attestations/@bkey%2fdoc-verify@$version"
+          # The attestation is indexed asynchronously after publish. Both
+          # 2026-09-05 releases (login 0.1.1, cli 0.3.1) published fine and
+          # showed the attestation ~2 min later — after this loop had given up
+          # at 60 s and failed the run. Wait up to 5 min.
+          for i in $(seq 1 30); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' "$url")
+            [ "$code" = "200" ] && { echo "provenance attestation present for @bkey/doc-verify@$version"; exit 0; }
+            echo "attempt $i: attestation not visible yet (HTTP $code)"
+            sleep 10
+          done
+          echo "::error::@bkey/doc-verify@$version published WITHOUT a provenance attestation" >&2
+          exit 1
+
   publish-captcha:
     name: Publish @bkey/captcha to npm
     runs-on: ubuntu-latest

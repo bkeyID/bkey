@@ -10,6 +10,7 @@ Each package is released independently using **per-package tags**. CI detects th
 | `cli-v0.2.0` | `@bkey/cli` | npm |
 | `node-v0.2.0` | `@bkey/node` | npm |
 | `login-v0.1.0` | `@bkey/login` | npm |
+| `doc-verify-v0.1.0` | `@bkey/doc-verify` | npm |
 | `captcha-v0.1.0` | `@bkey/captcha` | npm |
 | `python-v0.2.0` | `bkey-sdk` | PyPI |
 
@@ -31,6 +32,9 @@ Only bump the package you're releasing:
 
 # For @bkey/login
 # Edit: typescript/packages/login/package.json → "version": "0.1.0"
+
+# For @bkey/doc-verify
+# Edit: typescript/packages/doc-verify/package.json → "version": "0.1.0"
 
 # For @bkey/captcha
 # Set the version in typescript/packages/captcha/package.json.
@@ -70,6 +74,9 @@ gh release create cli-v0.2.0 --title "@bkey/cli v0.2.0" --generate-notes
 # Login release
 gh release create login-v0.1.0 --title "@bkey/login v0.1.0" --generate-notes
 
+# Doc-verify release
+gh release create doc-verify-v0.1.0 --title "@bkey/doc-verify v0.1.0" --generate-notes
+
 # CAPTCHA release after production verification
 gh release create captcha-v0.1.0 --title "@bkey/captcha v0.1.0" --generate-notes
 
@@ -87,6 +94,7 @@ npm view @bkey/sdk version
 npm view @bkey/cli version
 npm view @bkey/node version
 npm view @bkey/login version
+npm view @bkey/doc-verify version
 npm view @bkey/captcha version
 
 # PyPI
