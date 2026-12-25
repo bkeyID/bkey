@@ -38,6 +38,7 @@ import {
   repeatedSigner,
   safePdfName,
   sha256Hex,
+  writeFileAtomic,
 } from '../lib/docsign.js';
 import { addTemplateCommands } from './docsign-templates.js';
 
@@ -514,6 +515,44 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       if (opts.json) return printJson(result);
       out(`Wrote ${target} (${bytes.length} bytes, sha256 ${result.sha256})`);
       out('This is the document as uploaded, without the signature stamps.');
+    }),
+  );
+
+  // ── certificate ────────────────────────────────────────────────────
+
+  withCommon(
+    command
+      .command('certificate <id>')
+      .description(
+        'Save the Certificate of Completion of a completed request: a PDF saying how it was signed. It is not the signed document.',
+      )
+      .option('-o, --output <file>', 'Where to write it (default: certificate-of-completion-<id>.pdf)')
+      .option('--force', 'Overwrite an existing file'),
+  ).action(
+    run(async (id: string, opts: CommonOpts & { output?: string; force?: boolean }) => {
+      // Before the request: the server draws and seals a PDF for each one.
+      const exists = (path: string) => new Error(`${path} already exists (use --force to overwrite)`);
+      if (opts.output && existsSync(resolve(opts.output)) && !opts.force) throw exists(resolve(opts.output));
+      const certificate = await deps.api(principal(opts)).getCertificate(id);
+      // Without -o the name comes from the server, so it is reduced to a
+      // plain `<name>.pdf` in the current directory, as `download` does.
+      const target = resolve(opts.output ?? safePdfName(certificate.filename, id));
+      try {
+        writeFileAtomic(target, certificate.bytes, Boolean(opts.force));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw exists(target);
+        throw error;
+      }
+      const result = {
+        id,
+        path: target,
+        bytes: certificate.bytes.length,
+        sha256: sha256Hex(certificate.bytes),
+        contentType: certificate.contentType,
+      };
+      if (opts.json) return printJson(result);
+      out(`Wrote ${target} (${result.bytes} bytes, sha256 ${result.sha256})`);
+      out('This is the Certificate of Completion: how the document was signed. It is not the signed document.');
     }),
   );
 

@@ -1362,3 +1362,55 @@ describe('docSigning templates', () => {
     }
   });
 });
+
+describe('docSigning.getCertificate', () => {
+  const PDF = new TextEncoder().encode('%PDF-1.7\ncertificate');
+  const pdf = (headers: Record<string, string> = {}) =>
+    new Response(PDF, { status: 200, headers: { 'Content-Type': 'application/pdf', ...headers } });
+
+  it('reads the PDF with the bearer and returns its bytes, the name the server gave and the content type', async () => {
+    const mock = stubFetch(
+      pdf({ 'Content-Disposition': `attachment; filename="certificate-of-completion-${ID}.pdf"`, 'Cache-Control': 'no-store' }),
+      pdf({ 'Content-Type': 'application/pdf; charset=binary' }),
+    );
+    const cert = await client().docSigning.getCertificate(ID);
+    expect(Buffer.from(cert.bytes).equals(Buffer.from(PDF))).toBe(true);
+    expect(cert.filename).toBe(`certificate-of-completion-${ID}.pdf`);
+    expect(cert.contentType).toBe('application/pdf');
+    // No name from the server: the same name, made here; the id in the path is encoded.
+    const other = await client().docSigning.getCertificate('a/b');
+    expect([other.filename, other.contentType]).toEqual(['certificate-of-completion-a/b.pdf', 'application/pdf']);
+    const [call, second] = mock.mock.calls;
+    expect(String(call[0])).toBe(`${API}/v1/doc-signing/envelopes/${ID}/certificate`);
+    expect(call[1].method).toBe('GET');
+    expect(call[1].headers.Authorization).toBe('Bearer tok');
+    expect(call[1].headers.Accept).toBe('application/pdf, application/json');
+    expect(call[1].headers['X-Idempotency-Key']).toBeUndefined();
+    expect(String(second[0])).toBe(`${API}/v1/doc-signing/envelopes/a%2Fb/certificate`);
+  });
+
+  it('refuses a 2xx that is not a PDF', async () => {
+    for (const body of ['<html>gateway</html>', '', '{"ok":true}']) {
+      stubFetch(new Response(body, { status: 200 }));
+      const err = await client().docSigning.getCertificate(ID).catch((e: unknown) => e);
+      expect(err, body).toMatchObject({ name: 'DocSigningError', code: 'internal', reason: 'invalid_response' });
+    }
+  });
+
+  it("reads the API's refusals as every other call does", async () => {
+    const refusals: [Response, string, string | undefined, boolean][] = [
+      [apiError(412, 'failed_precondition', 'doc-signing: envelope is not completed'), 'failed_precondition', 'not_completed', false],
+      [apiError(404, 'not_found', 'doc-signing: envelope not found'), 'not_found', 'envelope_not_found', false],
+      [apiError(403, 'permission_denied', 'doc-signing: not authorized for this envelope'), 'permission_denied', 'not_authorized', false],
+      [apiError(403, 'permission_denied', 'missing scope: docsign:read'), 'permission_denied', undefined, false],
+      [apiError(503, 'unavailable', 'doc-signing: the certificate cannot be sealed right now; try again later'), 'unavailable', undefined, true],
+      [json({ error: { code: 'resource_exhausted', message: 'too many requests' } }, 429, { 'Retry-After': '30' }), 'resource_exhausted', undefined, true],
+    ];
+    for (const [response, code, reason, retryable] of refusals) {
+      stubFetch(response);
+      const err = (await client().docSigning.getCertificate(ID).catch((e: unknown) => e)) as DocSigningError;
+      expect(err).toBeInstanceOf(DocSigningError);
+      expect([err.code, err.reason, err.retryable], err.message).toEqual([code, reason, retryable]);
+    }
+  });
+});
