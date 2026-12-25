@@ -49,8 +49,12 @@ export type {
 export { fillInFieldProblem, fillInFieldsProblem } from './doc-signing-fields.js';
 export {
   BULK_SEND_LIMITS,
+<<<<<<< HEAD
   FILL_IN_FIELD_LIMITS,
   TEXT_FIELD_PRESETS,
+=======
+  BULK_SEND_ROW_CANCELED,
+>>>>>>> origin/feat/docsign-bulk-send
   DOCSIGN_EMBED_SCOPE,
   TERMINAL_ENVELOPE_STATUSES,
 } from './doc-signing-types.js';

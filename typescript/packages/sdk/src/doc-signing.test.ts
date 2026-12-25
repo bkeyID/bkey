@@ -1516,14 +1516,24 @@ describe('docSigning bulk send', () => {
     }
   });
 
+  it('listBulkSends refuses a 2xx it cannot read rather than answering an empty list', async () => {
+    for (const body of [{ unexpected: true }, { items: 'none' }, 'text']) {
+      stubFetch(json(body));
+      const err = await client().docSigning.listBulkSends(ID).catch((e: unknown) => e);
+      expect(err, JSON.stringify(body)).toMatchObject({ name: 'DocSigningError', code: 'internal', reason: 'invalid_response' });
+    }
+    stubFetch(json([]));
+    expect(await client().docSigning.listBulkSends(ID)).toEqual([]);
+  });
+
   it('getBulkSend, listBulkSends and cancelBulkSend call their routes', async () => {
     const detail = batch({ rows: [{ rowIndex: 0, status: 'sent', recipients: [], message: null, envelopeId: 'e1', failureReason: null }], nextAfter: 0 });
-    const mock = stubFetch(json(detail), json(detail), json([batch()]), json({ unexpected: true }), json(batch({ status: 'canceled' })));
+    const mock = stubFetch(json(detail), json(detail), json([batch()]), json({ items: [batch(), batch()] }), json(batch({ status: 'canceled' })));
     const docs = client().docSigning;
     expect(await docs.getBulkSend(ID, BATCH)).toMatchObject({ id: BATCH, nextAfter: 0 });
     await docs.getBulkSend(ID, 'x/y', { status: 'failed', after: 0, limit: 200 });
     expect(await docs.listBulkSends(ID, { limit: 5 })).toHaveLength(1);
-    expect(await docs.listBulkSends(ID)).toEqual([]);
+    expect(await docs.listBulkSends(ID)).toHaveLength(2);
     expect(await docs.cancelBulkSend(ID, BATCH)).toMatchObject({ status: 'canceled' });
     const made = calls(mock);
     const base = `${API}/v1/doc-signing/templates/${ID}/bulk-sends`;

@@ -553,6 +553,10 @@ describe('bkey docsign send --fields', () => {
       expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--signer', 'did:bkey:sam', '--fields', fieldsFile(value)), message).toBe(1);
       expect(h.err.at(-1)).toBe(`Failed: ${message}`);
     }
+    for (const empty of ['', '  ']) {
+      expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', empty)).toBe(1);
+      expect(h.err.at(-1)).toBe('Failed: --fields needs a file name; it was given empty');
+    }
     expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', join(dir, 'none.json'))).toBe(1);
     expect(h.err.at(-1)).toMatch(/^Failed: No such file: /);
     expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', fieldsFile(' '.repeat(1024 * 1024 + 1)))).toBe(1);

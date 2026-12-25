@@ -918,7 +918,15 @@ export class DocSigningClient {
       `/templates/${encodeURIComponent(templateId)}/bulk-sends${qs}`,
       { auth: true, ...opts },
     );
-    return Array.isArray(res) ? (res as BulkSend[]) : [];
+    // A bare array today; the object form is read too, as `list` does.
+    if (Array.isArray(res)) return res as BulkSend[];
+    const items = (res as { items?: unknown } | null)?.items;
+    if (Array.isArray(items)) return items as BulkSend[];
+    // Never an empty list for an answer that could not be read.
+    throw new DocSigningError('internal', 'The API answered a list of bulk sends in a form this SDK cannot read', {
+      status: 200,
+      reason: 'invalid_response',
+    });
   }
 
   /**

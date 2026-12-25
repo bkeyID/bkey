@@ -180,6 +180,7 @@ function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
 }
 
 function readFieldsFile(given: string): string {
+  if (given.trim() === '') throw new Error('--fields needs a file name; it was given empty');
   const path = resolve(given);
   if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`No such file: ${given}`);
   if (statSync(path).size > MAX_FIELDS_FILE_BYTES) {
@@ -209,7 +210,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     return deps.exit(code);
   };
 
-  const printJson = (value: unknown): void => out(JSON.stringify(value, null, 2));
+  // Names, reasons and titles come from the server and from other people: a
+  // control character in one is written as its \uXXXX escape, never raw.
+  const printJson = (value: unknown): void => out(jsonLine(value, 2));
 
   /** Report a failure and exit 1. With --json the error goes to stdout as JSON. */
   const fail = (error: unknown, opts: CommonOpts): never => {
@@ -310,7 +313,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         groups.length > 0
           ? [...alone, ...members]
           : alone.map((s, i) => (opts.sequential ? { ...s, stepOrder: i + 1 } : s));
-      const signers = opts.fields ? attachFields(readFieldsFile(opts.fields), listed) : listed;
+      // `--fields ""` is a mistake (an unset variable in a script), not "no fields".
+      const signers =
+        opts.fields !== undefined ? attachFields(readFieldsFile(opts.fields), listed) : listed;
       // The CLI gives no way to say where each signature goes, and the
       // default boxes on the last page hold this many.
       if (signers.length > MAX_DEFAULT_PLACEMENTS) {

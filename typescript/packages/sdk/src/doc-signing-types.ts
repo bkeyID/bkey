@@ -671,7 +671,15 @@ export interface TemplateDeleteResult {
 export const BULK_SEND_LIMITS = { maxRows: 500, maxBodyBytes: 4 * 1024 * 1024 } as const;
 
 export type BulkSendStatus = 'processing' | 'completed' | 'canceled' | (string & {});
+/**
+ * The three states a row has. A row stopped by a cancel is `failed` with the
+ * `failureReason` `canceled` (`BULK_SEND_ROW_CANCELED`): there is no fourth
+ * state, and `getBulkSend({ status: 'failed' })` lists those rows too.
+ */
 export type BulkSendRowStatus = 'pending' | 'sent' | 'failed';
+
+/** The `failureReason` of a row a cancel stopped before it was sent. */
+export const BULK_SEND_ROW_CANCELED = 'canceled';
 
 /** A `TemplateRecipient` whose `roleKey` may be left out when the template has exactly one role. */
 export type BulkSendRecipient = Omit<TemplateRecipient, 'roleKey'> & { roleKey?: string };
@@ -709,9 +717,9 @@ export interface BulkSendRowProblem {
 export interface BulkSendCounts {
   pending: number;
   sent: number;
-  /** Tried and refused, or recorded as invalid under `skipInvalid`. */
+  /** Rows in the state `failed` that were tried and refused, or recorded as invalid under `skipInvalid`. */
   failed: number;
-  /** Stopped by `cancelBulkSend` before they were sent. */
+  /** Rows in the state `failed` whose reason is `canceled`: stopped by `cancelBulkSend` before they were sent. Not in `failed` above. */
   canceled: number;
 }
 
@@ -742,6 +750,7 @@ export interface BulkSendRow {
   message: string | null;
   /** The envelope made for the row; null until the row is `sent`. */
   envelopeId: string | null;
+  /** Why a `failed` row was not sent; `canceled` for one a cancel stopped. */
   failureReason: string | null;
 }
 
@@ -753,7 +762,7 @@ export interface BulkSendDetail extends BulkSend {
 }
 
 export interface GetBulkSendParams {
-  /** Only rows in this state. */
+  /** Only rows in this state. `failed` includes the rows a cancel stopped. */
   status?: BulkSendRowStatus;
   /** The last row index already read. */
   after?: number;
