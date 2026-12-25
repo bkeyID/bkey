@@ -3,6 +3,7 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AuditEvent,
+  CertificateDownload,
   CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
   CreateTemplateInput,
@@ -115,6 +116,7 @@ const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] =
   // Before 'document not found': the public verify route's 404.
   ['completed document not found', 'not_completed'],
   ['document not found', 'document_not_found'],
+  ['envelope is not completed', 'not_completed'],
   ['not authorized', 'not_authorized'],
   ['only pdf files', 'not_pdf'],
   ['exceeds maximum size', 'file_too_large'],
@@ -630,6 +632,43 @@ export class DocSigningClient {
   }
 
   /**
+   * The Certificate of Completion: a separate PDF saying how a completed
+   * envelope was signed. It is made when asked for and is not the signed
+   * document. The token needs `docsign:read`.
+   * `GET /v1/doc-signing/envelopes/:id/certificate`
+   *
+   * The owner and every recipient with an account may read it, and it differs by
+   * reader: the owner's copy has every recipient's address and the IP address
+   * and device each signer answered from; a recipient's copy has their own
+   * address, other people's masked, and no IP address or device.
+   *
+   * Rejects with `failed_precondition` (`not_completed`) until the envelope is
+   * completed, `permission_denied` for anyone else, and `unavailable`
+   * (retryable) when the server could not seal it. Limited to 20 a minute.
+   */
+  async getCertificate(id: string, opts: DocSigningCallOptions = {}): Promise<CertificateDownload> {
+    const path = `/envelopes/${encodeURIComponent(id)}/certificate`;
+    const res = (await this.request('GET', path, { auth: true, binary: true, ...opts })) as {
+      bytes: Uint8Array;
+      contentType: string | null;
+      disposition: string | null;
+    };
+    // A 2xx that is not a PDF (a proxy's page) is a failure, not a file to save.
+    if (Buffer.from(res.bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') {
+      throw new DocSigningError('internal', `GET ${path} answered without a PDF`, {
+        status: 200,
+        reason: 'invalid_response',
+      });
+    }
+    const named = /filename="([^"]+)"/.exec(res.disposition ?? '')?.[1];
+    return {
+      bytes: res.bytes,
+      filename: named ?? `certificate-of-completion-${id}.pdf`,
+      contentType: res.contentType?.split(';')[0]!.trim() || 'application/pdf',
+    };
+  }
+
+  /**
    * Check a completed envelope's signatures. Public: sends no credentials, so
    * anyone holding the id can run it. Rejects with `not_found` while the
    * envelope is not completed. `GET /v1/doc-signing/verify/:id`
@@ -951,9 +990,13 @@ export class DocSigningClient {
       timeoutMs?: number;
       /** False for the one route that answers 2xx with no body. */
       expectBody?: boolean;
+      /** The route answers 2xx with a file: resolve with its bytes and headers. Errors are still JSON. */
+      binary?: boolean;
     },
   ): Promise<unknown> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = {
+      Accept: opts.binary ? 'application/pdf, application/json' : 'application/json',
+    };
     if (method === 'POST') {
       const key = opts.idempotencyKey ?? randomUUID();
       if (!IDEMPOTENCY_KEY.test(key)) {
@@ -989,7 +1032,8 @@ export class DocSigningClient {
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
     let res: Response;
-    let text: string;
+    let text = '';
+    let bytes: Uint8Array | undefined;
     try {
       res = await fetch(`${this.transport.baseUrl}/v1/doc-signing${path}`, {
         method,
@@ -997,7 +1041,8 @@ export class DocSigningClient {
         body,
         signal,
       });
-      text = await res.text();
+      if (opts.binary && res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+      else text = await res.text();
     } catch (cause) {
       if (opts.signal?.aborted) {
         throw new DocSigningError('aborted', 'The request was aborted', { cause });
@@ -1026,6 +1071,13 @@ export class DocSigningClient {
     }
     if (!res.ok) {
       throw docSigningErrorFromResponse(res.status, json, res.headers.get('retry-after'));
+    }
+    if (bytes) {
+      return {
+        bytes,
+        contentType: res.headers.get('content-type'),
+        disposition: res.headers.get('content-disposition'),
+      };
     }
     // A 2xx that is not the JSON this route returns (a proxy's page, an empty
     // body) is a failure, not an `undefined` result for the caller to trip on.

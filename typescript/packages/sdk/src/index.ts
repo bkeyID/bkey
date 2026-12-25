@@ -49,6 +49,7 @@ export type {
 export { DOCSIGN_EMBED_SCOPE, TERMINAL_ENVELOPE_STATUSES } from './doc-signing-types.js';
 export type {
   AuditEvent,
+  CertificateDownload,
   CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
   CreateTemplateInput,

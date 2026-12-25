@@ -1,7 +1,8 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { Command, InvalidArgumentError } from 'commander';
-import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
+import { randomBytes } from 'node:crypto';
+import { closeSync, existsSync, fstatSync, linkSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
   BKey,
@@ -172,6 +173,23 @@ function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
     return { path, bytes: bytes.subarray(0, length) };
   } finally {
     closeSync(fd);
+  }
+}
+
+/**
+ * Write a whole file or none of it: the bytes go to a new file beside the
+ * target, which then takes the target's name in one step. Without `force` an
+ * existing target is left as it is and the error's code is `EEXIST`.
+ */
+function writeFileAtomic(target: string, bytes: Uint8Array, force: boolean): void {
+  const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+  writeFileSync(temp, bytes, { flag: 'wx' });
+  try {
+    if (force) return renameSync(temp, target);
+    // A link fails if the name is taken, where a rename would replace it.
+    linkSync(temp, target);
+  } finally {
+    rmSync(temp, { force: true });
   }
 }
 
@@ -514,6 +532,44 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       if (opts.json) return printJson(result);
       out(`Wrote ${target} (${bytes.length} bytes, sha256 ${result.sha256})`);
       out('This is the document as uploaded, without the signature stamps.');
+    }),
+  );
+
+  // ── certificate ────────────────────────────────────────────────────
+
+  withCommon(
+    command
+      .command('certificate <id>')
+      .description(
+        'Save the Certificate of Completion of a completed request: a PDF saying how it was signed. It is not the signed document.',
+      )
+      .option('-o, --output <file>', 'Where to write it (default: certificate-of-completion-<id>.pdf)')
+      .option('--force', 'Overwrite an existing file'),
+  ).action(
+    run(async (id: string, opts: CommonOpts & { output?: string; force?: boolean }) => {
+      // Before the request: the server draws and seals a PDF for each one.
+      const exists = (path: string) => new Error(`${path} already exists (use --force to overwrite)`);
+      if (opts.output && existsSync(resolve(opts.output)) && !opts.force) throw exists(resolve(opts.output));
+      const certificate = await deps.api(principal(opts)).getCertificate(id);
+      // Without -o the name comes from the server, so it is reduced to a
+      // plain `<name>.pdf` in the current directory, as `download` does.
+      const target = resolve(opts.output ?? safePdfName(certificate.filename, id));
+      try {
+        writeFileAtomic(target, certificate.bytes, Boolean(opts.force));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw exists(target);
+        throw error;
+      }
+      const result = {
+        id,
+        path: target,
+        bytes: certificate.bytes.length,
+        sha256: sha256Hex(certificate.bytes),
+        contentType: certificate.contentType,
+      };
+      if (opts.json) return printJson(result);
+      out(`Wrote ${target} (${result.bytes} bytes, sha256 ${result.sha256})`);
+      out('This is the Certificate of Completion: how the document was signed. It is not the signed document.');
     }),
   );
 

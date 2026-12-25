@@ -325,6 +325,16 @@ export interface DocumentDownload {
   pageCount: number;
 }
 
+/** The Certificate of Completion, as `getCertificate` returns it. */
+export interface CertificateDownload {
+  /** The PDF. */
+  bytes: Uint8Array;
+  /** The name the server gave it, or `certificate-of-completion-<id>.pdf`. Not safe to use as a path as it is. */
+  filename: string;
+  /** `application/pdf`. */
+  contentType: string;
+}
+
 export interface VerifiedSigner {
   signerDid: string | null;
   signerName: string | null;
