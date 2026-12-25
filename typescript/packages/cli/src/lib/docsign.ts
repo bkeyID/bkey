@@ -44,7 +44,8 @@ type ParsedSigner = Exclude<SignerShorthand, string>;
 
 /**
  * Parse the `--group` values of `send`: `"<name>:<threshold>:<signer>,<signer>,…"`,
- * each signer written as for `--signer`. Any `threshold` of a group's members
+ * each signer written as for `--signer` (a name with a comma goes in double
+ * quotes). Any `threshold` of a group's members
  * must sign. Returns the groups and their members, each member tied to its
  * group by a key made here (`g1`, `g2`, …; the server does not keep it).
  *
@@ -69,7 +70,7 @@ export function parseGroups(raw: string[]): { groups: SignerGroupInput[]; member
         `Invalid --group "${value}": expected "<name>:<threshold>:<signer>,<signer>,…", e.g. "Board:2:ada@example.com,ben@example.com,cy@example.com"`,
       );
     }
-    const list = parts[3]!.split(',').filter((member) => member.trim() !== '');
+    const list = splitMembers(parts[3]!, name);
     if (list.length < GROUP_LIMITS.minMembers || list.length > GROUP_LIMITS.maxMembers) {
       throw new Error(
         `Invalid --group "${name}": a group has ${GROUP_LIMITS.minMembers} to ${GROUP_LIMITS.maxMembers} members, got ${list.length}`,
@@ -89,6 +90,36 @@ export function parseGroups(raw: string[]): { groups: SignerGroupInput[]; member
     for (const member of list) members.push({ ...parseSigner(member, '--group member'), group: key });
   }
   return { groups, members };
+}
+
+/**
+ * Split a group's members on commas, but not on a comma inside double quotes
+ * or angle brackets: `"Doe, Jane" <jane@example.com>` is one member, as it is
+ * one `--signer`.
+ */
+function splitMembers(raw: string, group: string): string[] {
+  const members: string[] = [];
+  let current = '';
+  let quoted = false;
+  let angled = false;
+  for (const char of raw) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === '<') angled = true;
+    else if (!quoted && char === '>') angled = false;
+    if (char === ',' && !quoted && !angled) {
+      members.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  if (quoted) {
+    throw new Error(
+      `Invalid --group "${group}": the member ${current.trim()} has a double quote that is never closed`,
+    );
+  }
+  members.push(current);
+  return members.filter((member) => member.trim() !== '');
 }
 
 /**

@@ -574,6 +574,31 @@ describe('bkey docsign send --group', () => {
     expect(parseGroups([]).groups).toEqual([]);
   });
 
+  it('refuses more than 20 signers in all before any upload, and takes exactly 20', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    const group = (name: string, size: number) => [
+      '--group',
+      `${name}:1:${Array.from({ length: size }, (_, i) => `${name}${i}@example.com`).join(',')}`,
+    ];
+    expect(await h.run('send', pdfPath, ...group('a', 11), ...group('b', 11))).toBe(1);
+    expect(h.err.join('')).toContain('at most 20 signers in all, group members included; got 22');
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+    expect(await h.run('send', pdfPath, '--signer', 'ceo@example.com', ...group('a', 10), ...group('b', 9))).toBe(0);
+    expect(h.api.sendForSignature.mock.calls[0][0].signers).toHaveLength(20);
+  });
+
+  it('a quoted name with a comma is one member; a quote never closed is refused, naming the member', async () => {
+    expect(parseGroups(['Board:1:"Doe, Jane" <jane@example.com>,ben@example.com']).members).toEqual([
+      { signerEmail: 'jane@example.com', signerName: 'Doe, Jane', group: 'g1' },
+      { signerEmail: 'ben@example.com', group: 'g1' },
+    ]);
+    const h = harness();
+    expect(await h.run('send', pdfPath, '--group', 'Board:1:ben@example.com,"Doe, Jane <jane@example.com>')).toBe(1);
+    expect(h.err.join('')).toContain('Invalid --group "Board": the member "Doe, Jane <jane@example.com> has a double quote that is never closed');
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+  });
+
   it('prints the server\'s refusal as it came when groups are not switched on', async () => {
     const h = harness();
     h.api.sendForSignature.mockRejectedValue(

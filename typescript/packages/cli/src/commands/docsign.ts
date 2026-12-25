@@ -8,6 +8,7 @@ import {
   DocSigningError,
   DocSigningIncompleteError,
   DocSigningTimeoutError,
+  MAX_DEFAULT_PLACEMENTS,
   type EnvelopeStatus,
 } from '@bkey/sdk';
 import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, printable, verifyPdf } from '@bkey/doc-verify';
@@ -243,13 +244,13 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       )
       .option(
         '--signer <email-or-did>',
-        'A signer: an email address or a DID, optionally "Name <address>". Repeatable.',
+        'A signer: an email address or a DID, optionally "Name <address>". Repeatable (at most 20 signers in the whole request).',
         (value: string, all: string[]) => [...all, value],
         [] as string[],
       )
       .option(
         '--group <name:threshold:signers>',
-        'A signer group, any <threshold> of whose members must sign: "Board:2:ada@example.com,ben@example.com,cy@example.com". Members are written as for --signer, separated by commas. Repeatable (at most 5 groups of 2 to 20 members); a person is listed once. With --sequential, groups come after the --signer signers, each group one step.',
+        'A signer group, any <threshold> of whose members must sign: "Board:2:ada@example.com,ben@example.com,cy@example.com". Members are written as for --signer, separated by commas; put a name that holds a comma in double quotes. Repeatable (at most 5 groups of 2 to 20 members, and 20 signers in the whole request); a person is listed once. With --sequential, groups come after the --signer signers, each group one step.',
         (value: string, all: string[]) => [...all, value],
         [] as string[],
       )
@@ -289,6 +290,13 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         groups.length > 0
           ? [...alone, ...members]
           : alone.map((s, i) => (opts.sequential ? { ...s, stepOrder: i + 1 } : s));
+      // The CLI gives no way to say where each signature goes, and the
+      // default boxes on the last page hold this many.
+      if (signers.length > MAX_DEFAULT_PLACEMENTS) {
+        throw new Error(
+          `A request sent from the CLI has at most ${MAX_DEFAULT_PLACEMENTS} signers in all, group members included; got ${signers.length}`,
+        );
+      }
       const twice = groups.length > 0 ? repeatedSigner(signers) : null;
       if (twice) {
         throw new Error(
