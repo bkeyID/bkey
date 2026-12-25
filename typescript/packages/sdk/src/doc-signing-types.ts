@@ -144,7 +144,8 @@ export interface SignerInput {
    */
   deliverBy?: SignerDelivery;
   /** At least one; the API rejects a signer with none. */
-  placements: Placement[];  /**
+  placements: Placement[];
+  /**
    * Boxes this signer fills in before signing. Only for a `signer` with a
    * signature placement; at most 100 placements and fields for a signer and
    * 200 for the envelope. The API refuses them (`fillable_fields_disabled`)
