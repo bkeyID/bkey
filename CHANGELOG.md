@@ -17,6 +17,8 @@ This repo follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [
 
 - **A signer identified by the sender, not by BKey.** A third kind of signer, `embedded_sender_vouched`: someone who signed from a link the sender's own product showed them, with no key and no mailbox shown. BKey's record of the signing is checked as a record of that kind and no other (`typ` `bkey-docsign-embedded+jws`, `method`, a named `vouchedBy`); an email-link record under such an entry fails, and the reverse. The signer is reported as "Identified by <sender>, not by BKey" in the result (`identityStatement`, `identifiedBy`), in the text output and in `notChecked`. A kind this package does not know stays `unverifiable`. Written from bkey-id-backend pull request 1158, which is not merged: the format may still change.
 
+- **The checker as one HTML file.** `pnpm --filter @bkey/doc-verify build:html` writes `dist/bkey-doc-verify.html`: one page, with the checker and its dependencies inline, that can be saved and opened from disk with the network off. It takes the signed PDF, optionally the original and the DIDs you expect, and shows the text the command prints, from the same formatter. It never uses the network (no `--online`): a signer who needs it is `unverifiable`. Its Content-Security-Policy allows no source at all and its one script and style only by hash. Built from source for now; it is not published, hosted or attached to a release. Run in Chrome only.
+
 ## `@bkey/sdk` 0.3.0 — unreleased
 
 Published package is still 0.2.0. Ships together with the 0.2.1 notes further down.

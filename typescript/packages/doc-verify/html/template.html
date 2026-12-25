@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{{csp}}">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Check a BKey-signed PDF</title>
+<style>{{style}}</style>
+</head>
+<body>
+<main>
+<h1>Check a BKey-signed PDF</h1>
+<p>Check the signatures in a BKey-signed PDF from the file alone. This page makes no request: the files you choose are read here, in this page, and never leave your computer. It works with the network off.</p>
+<p>What a <code>valid</code> answer shows is that the keys in the file signed this document. It does not show that BKey issued the file, or that a key is held by the person you expect. The result lists what was not checked, every time.</p>
+
+<form id="form">
+<div class="field" id="signed-zone">
+<label for="signed">Signed PDF</label>
+<p class="hint" id="signed-hint">Choose the file, or drop it here.</p>
+<input type="file" id="signed" accept="application/pdf,.pdf" aria-describedby="signed-hint signed-chosen">
+<p class="chosen" id="signed-chosen"></p>
+</div>
+
+<div class="field" id="original-zone">
+<label for="original">Original PDF (optional)</label>
+<p class="hint" id="original-hint">The document as it was before signing. Needed for "valid": the signers signed that file's SHA-256. Choose the file, or drop it here.</p>
+<input type="file" id="original" accept="application/pdf,.pdf" aria-describedby="original-hint original-chosen">
+<p class="chosen" id="original-chosen"></p>
+</div>
+
+<div class="field">
+<label for="expected">DIDs you expect to have signed (optional)</label>
+<p class="hint" id="expected-hint">A DID you expect to have signed, got from the signer and not from this file. One on each line. Every one must have signed, and nobody else may have: otherwise the answer is not "valid". Where the result says <code>--signer</code>, it means this box.</p>
+<textarea id="expected" rows="3" spellcheck="false" autocomplete="off" autocapitalize="off" aria-describedby="expected-hint"></textarea>
+</div>
+
+<button type="submit" id="check">Check</button>
+</form>
+
+<h2 id="result-heading">Result</h2>
+<div id="result-region" role="status" aria-live="polite" aria-labelledby="result-heading" hidden>
+<pre id="result" tabindex="0"></pre>
+</div>
+
+<h2>What this page cannot check</h2>
+<p>This page cannot use the network. A signer whose DID is not named after the key they signed with (a replaced key), and a signer who holds no key (an email link, or a link from the sender), is shown as <code>unverifiable</code>, with the reason.</p>
+</main>
+<footer>
+<p>@bkey/doc-verify {{version}}, Apache-2.0.</p>
+<details>
+<summary>Licences of the other code inside this page</summary>
+<pre>{{licenses}}</pre>
+</details>
+</footer>
+<script>{{script}}</script>
+</body>
+</html>
