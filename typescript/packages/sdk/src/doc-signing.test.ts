@@ -12,7 +12,7 @@ import {
   docSigningErrorFromResponse,
   tokenError,
 } from './doc-signing.js';
-import { DOCSIGN_EMBED_SCOPE, type Envelope, type SignerAssurance } from './doc-signing-types.js';
+import { BULK_SEND_LIMITS, DOCSIGN_EMBED_SCOPE, type Envelope, type SignerAssurance } from './doc-signing-types.js';
 
 const API = 'https://api.bkey.id';
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
@@ -1412,5 +1412,129 @@ describe('docSigning.getCertificate', () => {
       expect(err).toBeInstanceOf(DocSigningError);
       expect([err.code, err.reason, err.retryable], err.message).toEqual([code, reason, retryable]);
     }
+  });
+});
+
+describe('docSigning bulk send', () => {
+  const BATCH = '9a53c0de-1d0a-4a52-9a53-0d6f3f0c8f5e';
+  const batch = (extra: Record<string, unknown> = {}) => ({
+    id: BATCH,
+    templateId: ID,
+    status: 'processing',
+    title: null,
+    message: null,
+    expiresInDays: null,
+    totalRows: 2,
+    acceptedRows: 2,
+    counts: { pending: 2, sent: 0, failed: 0, canceled: 0 },
+    createdAt: '2026-12-01T00:00:00.000Z',
+    canceledAt: null,
+    completedAt: null,
+    ...extra,
+  });
+  const rows = [
+    { recipients: [{ signerEmail: 'ada@example.com', name: 'Ada' }] },
+    { recipients: [{ roleKey: 'tenant', signerDid: 'did:bkey:ben' }], message: 'Hello Ben' },
+  ];
+
+  it('bulkSend posts the rows as given, with the idempotency key, and returns the bulk send', async () => {
+    const mock = stubFetch(json(batch({ skipped: [] })), json(batch({ skipped: [] })));
+    const made = await client().docSigning.bulkSend(ID, { rows });
+    expect(made).toMatchObject({ id: BATCH, status: 'processing', skipped: [] });
+    await client().docSigning.bulkSend(
+      'a/b',
+      { rows, title: 'Lease', message: 'Please sign', expiresInDays: 7, skipInvalid: true },
+      { idempotencyKey: 'bulk-1' },
+    );
+    const [first, second] = calls(mock);
+    expect(first.url).toBe(`${API}/v1/doc-signing/templates/${ID}/bulk-sends`);
+    expect(first.method).toBe('POST');
+    expect(first.body).toEqual({ rows });
+    expect(first.headers['X-Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second.url).toBe(`${API}/v1/doc-signing/templates/a%2Fb/bulk-sends`);
+    expect(second.body).toEqual({ rows, title: 'Lease', message: 'Please sign', expiresInDays: 7, skipInvalid: true });
+    expect(second.headers['X-Idempotency-Key']).toBe('bulk-1');
+  });
+
+  it("refuses a list past the server's limits without calling the API", async () => {
+    const mock = stubFetch();
+    const row = rows[0]!;
+    const long = { recipients: [{ signerEmail: 'ada@example.com' }], message: 'm'.repeat(2000) };
+    const lists: [unknown[], RegExp][] = [
+      [[], /at least one row/],
+      [Array.from({ length: BULK_SEND_LIMITS.maxRows + 1 }, () => row), /at most 500 rows; got 501/],
+      // 500 rows, but more JSON than the route reads.
+      [Array.from({ length: 500 }, () => ({ ...long, recipients: Array.from({ length: 20 }, () => ({ signerEmail: `${'a'.repeat(240)}@example.com`, name: 'n'.repeat(200) })) })), /at most 4194304 bytes/],
+    ];
+    for (const [list, message] of lists) {
+      const err = await client().docSigning.bulkSend(ID, { rows: list as never }).catch((e: unknown) => e);
+      expect(err).toMatchObject({ code: 'invalid_argument', reason: 'bulk_send_rows_invalid' });
+      expect((err as Error).message).toMatch(message);
+    }
+    expect(mock).not.toHaveBeenCalled();
+    stubFetch(json(batch({ skipped: [] })));
+    await expect(
+      client().docSigning.bulkSend(ID, { rows: Array.from({ length: BULK_SEND_LIMITS.maxRows }, () => row) }),
+    ).resolves.toMatchObject({ id: BATCH });
+  });
+
+  it('a refused list carries the rows that are wrong; malformed entries are left out', async () => {
+    const problems = [
+      { rowIndex: 1, role: 'tenant', reason: 'signer role tenant needs a recipient' },
+      { rowIndex: 3, role: null, reason: 'same recipients as row 0' },
+    ];
+    stubFetch(
+      json(
+        {
+          success: false,
+          error: { code: 'invalid_argument', message: 'doc-signing: 2 of 4 rows cannot be sent; nothing was queued', reason: 'bulk_send_rows_invalid' },
+          problems: [...problems, { rowIndex: 'x', reason: 'bad' }, null, { rowIndex: 2 }],
+        },
+        400,
+      ),
+    );
+    const err = (await client().docSigning.bulkSend(ID, { rows }).catch((e: unknown) => e)) as DocSigningError;
+    expect(err).toBeInstanceOf(DocSigningError);
+    expect([err.code, err.reason, err.retryable]).toEqual(['invalid_argument', 'bulk_send_rows_invalid', false]);
+    expect(err.problems).toEqual(problems);
+    // Every other error has none.
+    expect(docSigningErrorFromResponse(404, { error: { message: 'doc-signing: envelope not found' } }).problems).toBeUndefined();
+  });
+
+  it("reads the API's other refusals; a switched-off deployment and the daily cap are not retryable", async () => {
+    const refusals: [Response, string, string | undefined, boolean][] = [
+      [apiError(503, 'unavailable', 'doc-signing: bulk send is disabled on this deployment'), 'unavailable', 'bulk_send_disabled', false],
+      [apiError(429, 'resource_exhausted', 'doc-signing: an account sends at most 2000 bulk rows in 24 hours; 1990 used, 20 asked for', 'bulk_send_daily_cap'), 'resource_exhausted', 'bulk_send_daily_cap', false],
+      [apiError(404, 'not_found', 'doc-signing: bulk send not found'), 'not_found', 'bulk_send_not_found', false],
+      [apiError(404, 'not_found', 'doc-signing: template not found'), 'not_found', 'template_not_found', false],
+      [apiError(503, 'unavailable', 'upstream'), 'unavailable', undefined, true],
+    ];
+    for (const [response, code, reason, retryable] of refusals) {
+      stubFetch(response);
+      const err = (await client().docSigning.getBulkSend(ID, BATCH).catch((e: unknown) => e)) as DocSigningError;
+      expect([err.code, err.reason, err.retryable], err.message).toEqual([code, reason, retryable]);
+    }
+  });
+
+  it('getBulkSend, listBulkSends and cancelBulkSend call their routes', async () => {
+    const detail = batch({ rows: [{ rowIndex: 0, status: 'sent', recipients: [], message: null, envelopeId: 'e1', failureReason: null }], nextAfter: 0 });
+    const mock = stubFetch(json(detail), json(detail), json([batch()]), json({ unexpected: true }), json(batch({ status: 'canceled' })));
+    const docs = client().docSigning;
+    expect(await docs.getBulkSend(ID, BATCH)).toMatchObject({ id: BATCH, nextAfter: 0 });
+    await docs.getBulkSend(ID, 'x/y', { status: 'failed', after: 0, limit: 200 });
+    expect(await docs.listBulkSends(ID, { limit: 5 })).toHaveLength(1);
+    expect(await docs.listBulkSends(ID)).toEqual([]);
+    expect(await docs.cancelBulkSend(ID, BATCH)).toMatchObject({ status: 'canceled' });
+    const made = calls(mock);
+    const base = `${API}/v1/doc-signing/templates/${ID}/bulk-sends`;
+    expect(made.map((c) => `${c.method} ${c.url}`)).toEqual([
+      `GET ${base}/${BATCH}`,
+      `GET ${base}/x%2Fy?status=failed&after=0&limit=200`,
+      `GET ${base}?limit=5`,
+      `GET ${base}`,
+      `POST ${base}/${BATCH}/cancel`,
+    ]);
+    expect(made[0]!.headers['X-Idempotency-Key']).toBeUndefined();
+    expect(made[4]!.headers['X-Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
   });
 });

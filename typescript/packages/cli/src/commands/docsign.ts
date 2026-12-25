@@ -40,6 +40,7 @@ import {
   sha256Hex,
   writeFileAtomic,
 } from '../lib/docsign.js';
+import { addBulkCommands } from './docsign-bulk.js';
 import { addTemplateCommands } from './docsign-templates.js';
 
 /**
@@ -209,6 +210,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           code: api?.code ?? 'error',
           ...(api?.reason ? { reason: api.reason } : {}),
           ...(api?.status ? { status: api.status } : {}),
+          ...(api?.problems ? { problems: api.problems } : {}),
           message: e.message,
         },
       });
@@ -670,7 +672,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       }),
     );
 
-  addTemplateCommands(command, { deps, run, printJson, withCommon, principal, positiveInt });
+  const kit = { deps, run, printJson, withCommon, principal, positiveInt };
+  addTemplateCommands(command, kit);
+  addBulkCommands(command, kit);
 
   return command;
 }

@@ -26,6 +26,12 @@ import type {
   Template,
   TemplateArchiveResult,
   TemplateDeleteResult,
+  BulkSend,
+  BulkSendCreated,
+  BulkSendDetail,
+  BulkSendInput,
+  BulkSendRowProblem,
+  GetBulkSendParams,
   TemplateSummary,
   UpdateTemplateInput,
   UploadDocumentInput,
@@ -33,6 +39,7 @@ import type {
   VerificationResult,
   WaitForCompletionOptions,
 } from './doc-signing-types.js';
+import { BULK_SEND_LIMITS } from './doc-signing-types.js';
 
 // ─── Errors ──────────────────────────────────────────────────────────
 
@@ -108,11 +115,18 @@ export type DocSigningErrorReason =
   | 'template_limit'
   | 'template_step_gap'
   | 'template_already_imported'
+  // Bulk send. The last two are sent by the API as `error.reason`.
+  | 'bulk_send_disabled'
+  | 'bulk_send_not_found'
+  | 'bulk_send_rows_invalid'
+  | 'bulk_send_daily_cap'
   | (string & {});
 
 const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] = [
   ['envelope not found', 'envelope_not_found'],
   ['template not found', 'template_not_found'],
+  ['bulk send not found', 'bulk_send_not_found'],
+  ['bulk send is disabled', 'bulk_send_disabled'],
   // Before 'document not found': the public verify route's 404.
   ['completed document not found', 'not_completed'],
   ['document not found', 'document_not_found'],
@@ -167,11 +181,19 @@ export class DocSigningError extends Error {
   readonly reason: DocSigningErrorReason | undefined;
   /** Seconds the server asked the caller to wait (HTTP 429), when it said. */
   readonly retryAfterSeconds: number | undefined;
+  /** With the reason `bulk_send_rows_invalid`: the rows that cannot be sent, and why. */
+  readonly problems: BulkSendRowProblem[] | undefined;
 
   constructor(
     code: DocSigningErrorCode,
     message: string,
-    opts: { status?: number; reason?: string; retryAfterSeconds?: number; cause?: unknown } = {},
+    opts: {
+      status?: number;
+      reason?: string;
+      retryAfterSeconds?: number;
+      cause?: unknown;
+      problems?: BulkSendRowProblem[];
+    } = {},
   ) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = 'DocSigningError';
@@ -179,10 +201,13 @@ export class DocSigningError extends Error {
     this.status = opts.status ?? 0;
     this.reason = opts.reason;
     this.retryAfterSeconds = opts.retryAfterSeconds;
+    this.problems = opts.problems;
   }
 
   /** True when the same call may succeed if simply repeated later. */
   get retryable(): boolean {
+    // Switched off for the deployment, and capped for 24 hours: not soon.
+    if (this.reason === 'bulk_send_disabled' || this.reason === 'bulk_send_daily_cap') return false;
     return (
       this.code === 'network' ||
       this.code === 'timeout' ||
@@ -263,7 +288,19 @@ export function docSigningErrorFromResponse(
     status,
     reason,
     retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined,
+    problems: rowProblems((body as { problems?: unknown } | null)?.problems),
   });
+}
+
+/** The per-row problems beside a refused bulk send; anything malformed is left out. */
+function rowProblems(raw: unknown): BulkSendRowProblem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter(
+      (p): p is BulkSendRowProblem =>
+        !!p && typeof p === 'object' && Number.isInteger(p.rowIndex) && typeof p.reason === 'string',
+    )
+    .map((p) => ({ rowIndex: p.rowIndex, role: typeof p.role === 'string' ? p.role : null, reason: p.reason }));
 }
 
 /**
@@ -821,6 +858,95 @@ export class DocSigningClient {
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
     })) as Envelope;
+  }
+
+  // ── Bulk send ──────────────────────────────────────────────────────
+
+  /**
+   * Send one template to a list of people: one envelope for each row, made
+   * and sent by the server after this returns. Read the progress with
+   * `getBulkSend`. Every row is checked first; with any problem and without
+   * `skipInvalid` nothing is queued, and the error (`reason`
+   * `bulk_send_rows_invalid`) lists the rows in `problems`.
+   * `POST /v1/doc-signing/templates/:id/bulk-sends`
+   */
+  async bulkSend(
+    templateId: string,
+    input: BulkSendInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<BulkSendCreated> {
+    const { maxRows, maxBodyBytes } = BULK_SEND_LIMITS;
+    const refuse = (message: string): never => {
+      throw new DocSigningError('invalid_argument', message, { reason: 'bulk_send_rows_invalid' });
+    };
+    if (!Array.isArray(input.rows) || input.rows.length === 0) refuse('A bulk send needs at least one row');
+    if (input.rows.length > maxRows) {
+      refuse(`A bulk send takes at most ${maxRows} rows; got ${input.rows.length}`);
+    }
+    if (new TextEncoder().encode(JSON.stringify(input)).length > maxBodyBytes) {
+      refuse(`A bulk send takes at most ${maxBodyBytes} bytes of JSON; send the list in parts`);
+    }
+    return (await this.request('POST', `/templates/${encodeURIComponent(templateId)}/bulk-sends`, {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as BulkSendCreated;
+  }
+
+  /** A template's bulk sends, newest first, without their rows. `GET /v1/doc-signing/templates/:id/bulk-sends` */
+  async listBulkSends(
+    templateId: string,
+    params: { limit?: number } = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<BulkSend[]> {
+    const qs = params.limit !== undefined ? `?limit=${params.limit}` : '';
+    const res = await this.request(
+      'GET',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends${qs}`,
+      { auth: true, ...opts },
+    );
+    return Array.isArray(res) ? (res as BulkSend[]) : [];
+  }
+
+  /**
+   * A bulk send, its counts, and one page of its rows.
+   * `GET /v1/doc-signing/templates/:id/bulk-sends/:batchId`
+   */
+  async getBulkSend(
+    templateId: string,
+    batchId: string,
+    params: GetBulkSendParams = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<BulkSendDetail> {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.after !== undefined) query.set('after', String(params.after));
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return (await this.request(
+      'GET',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends/${encodeURIComponent(batchId)}${qs ? `?${qs}` : ''}`,
+      { auth: true, ...opts },
+    )) as BulkSendDetail;
+  }
+
+  /**
+   * Stop the rows not yet sent. An envelope already made stays as it is: void
+   * it with `void`. Asking again, or for a bulk send already done, changes
+   * nothing. `POST /v1/doc-signing/templates/:id/bulk-sends/:batchId/cancel`
+   */
+  async cancelBulkSend(
+    templateId: string,
+    batchId: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<BulkSend> {
+    return (await this.request(
+      'POST',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends/${encodeURIComponent(batchId)}/cancel`,
+      { auth: true, idempotencyKey: opts.idempotencyKey, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    )) as BulkSend;
   }
 
   // ── Embedded signing ───────────────────────────────────────────────
