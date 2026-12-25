@@ -3,12 +3,14 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AuditEvent,
+  CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
   DocSigningCallOptions,
   DocSigningDocument,
   DocSigningPage,
   DocSigningWriteOptions,
   DocumentDownload,
+  EmbeddedLink,
   Envelope,
   ListEnvelopesParams,
   Placement,
@@ -68,6 +70,28 @@ export type DocSigningErrorReason =
   | 'invalid_idempotency_key'
   | 'invalid_response'
   | 'placements_required'
+  // Signer groups: sent by the API as `error.reason` when creating an envelope.
+  | 'quorum_disabled'
+  | 'quorum_too_many_groups'
+  | 'quorum_duplicate_group'
+  | 'quorum_unknown_group'
+  | 'quorum_member_not_signer'
+  | 'quorum_group_size'
+  | 'quorum_threshold'
+  | 'quorum_group_step'
+  /** `waitForCompletion`: a signer group can no longer reach its threshold. */
+  | 'group_threshold_unreachable'
+  // Embedded signing: sent by the API as `error.reason`.
+  | 'embedded_signing_disabled'
+  | 'oauth_client_required'
+  | 'signer_not_found'
+  | 'envelope_not_active'
+  | 'embedded_signing_not_allowed'
+  | 'signer_not_waiting'
+  | 'signer_has_account'
+  | 'signer_not_embeddable'
+  | 'return_url_invalid'
+  | 'return_url_not_allowed'
   | (string & {});
 
 const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] = [
@@ -99,6 +123,7 @@ const CODE_BY_STATUS: Record<number, DocSigningErrorCode> = {
   403: 'permission_denied',
   404: 'not_found',
   409: 'already_exists',
+  412: 'failed_precondition',
   413: 'invalid_argument',
   429: 'resource_exhausted',
   503: 'unavailable',
@@ -162,14 +187,27 @@ export class DocSigningTimeoutError extends DocSigningError {
   }
 }
 
-/** The envelope ended without being completed: voided, expired or failed. */
+/**
+ * The envelope will not be completed: it was voided, expired or failed, or a
+ * signer group can no longer reach its threshold (`reason`
+ * `group_threshold_unreachable`; the envelope then stays `active` until its
+ * owner voids it or it expires).
+ */
 export class DocSigningIncompleteError extends DocSigningError {
   readonly envelope: Envelope;
 
   constructor(envelope: Envelope) {
-    super('failed_precondition', `Envelope ${envelope.id} ended as ${envelope.status}`, {
-      reason: `envelope_${envelope.status}`,
-    });
+    const failedGroup =
+      envelope.status === 'active'
+        ? envelope.groups?.find((group) => group.status === 'failed')
+        : undefined;
+    super(
+      'failed_precondition',
+      failedGroup
+        ? `Envelope ${envelope.id} cannot be completed: the signer group "${failedGroup.name}" can no longer reach its threshold`
+        : `Envelope ${envelope.id} ended as ${envelope.status}`,
+      { reason: failedGroup ? 'group_threshold_unreachable' : `envelope_${envelope.status}` },
+    );
     this.name = 'DocSigningIncompleteError';
     this.envelope = envelope;
   }
@@ -287,14 +325,27 @@ function hasPlacements(signer: SignerShorthand): boolean {
 
 /**
  * In a sequential envelope, a signer given without a `stepOrder` signs in list
- * order (index + 1). Left out, the server gives every such signer step 1, and
- * they would all be asked at once.
+ * order. Left out, the server gives every such signer step 1, and they would
+ * all be asked at once.
+ *
+ * The members of a signer group are asked together and must share one step:
+ * a member without a `stepOrder` gets the step of the group's first member.
+ *
+ * Steps are counted by turn, not by position in the list: a signer in no
+ * group is one turn, and a group is one turn however many members it has,
+ * taken where its first member stands. So the steps given here run 1, 2, 3
+ * with none left empty. The server moves from a finished step to the next
+ * number and asks whoever holds it: a number nobody holds would leave the
+ * envelope waiting until it expires. With no group this is the position in
+ * the list, as it always was.
  */
 function normalizeSigners(
   signers: SignerShorthand[],
   pageCount: number,
   signingOrder?: SigningOrder,
 ): SignerInput[] {
+  const groupStep = new Map<string, number>();
+  let turns = 0;
   return signers.map((signer, index) => {
     const base =
       typeof signer === 'string'
@@ -306,10 +357,14 @@ function normalizeSigners(
       'placements' in base && base.placements && base.placements.length > 0
         ? base.placements
         : [defaultPlacement(index, pageCount)];
+    const group = 'group' in base ? base.group : undefined;
+    const known = group !== undefined ? groupStep.get(group) : undefined;
+    // A later member of a group already seen takes no turn of their own.
+    if (known === undefined) turns += 1;
+    const step = base.stepOrder ?? known ?? turns;
+    if (group !== undefined && known === undefined) groupStep.set(group, step);
     const ordered =
-      signingOrder === 'sequential' && base.stepOrder === undefined
-        ? { stepOrder: index + 1 }
-        : {};
+      signingOrder === 'sequential' && base.stepOrder === undefined ? { stepOrder: step } : {};
     return { ...base, ...ordered, placements };
   });
 }
@@ -526,6 +581,44 @@ export class DocSigningClient {
     })) as VerificationResult;
   }
 
+  // ── Embedded signing ───────────────────────────────────────────────
+
+  /**
+   * Make a short-lived signing link for one signer, to show the signing page
+   * from your own product instead of BKey emailing them.
+   * `POST /v1/doc-signing/envelopes/:id/signers/:signerId/embedded-link`
+   *
+   * Needs an OAuth client token holding `docsign:embed` (`DOCSIGN_EMBED_SCOPE`).
+   * The envelope must be active and the signer asked, given by email, without
+   * a BKey account, and not yet answered.
+   *
+   * **You vouch for who signs.** A signature made through this link is
+   * recorded, in the proof and everywhere it is shown, as "Identified by
+   * <you>, not by BKey": hand the link only to the person you have identified.
+   *
+   * Every call makes a new link and ends the signer's last one, so this takes
+   * no `idempotencyKey` and no answer is ever replayed. The link is the
+   * signer's whole credential: do not log or cache the result. Send the
+   * signer's browser to `url` as a top-level navigation; the page cannot be
+   * framed. The return URL proves nothing: use the `signer.signed` webhook,
+   * or read the envelope, to learn what happened.
+   */
+  async createEmbeddedLink(
+    envelopeId: string,
+    signerId: string,
+    input: CreateEmbeddedLinkInput = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<EmbeddedLink> {
+    const body: CreateEmbeddedLinkInput = {};
+    if (input.returnUrl !== undefined) body.returnUrl = input.returnUrl;
+    if (input.expiresInSeconds !== undefined) body.expiresInSeconds = input.expiresInSeconds;
+    return (await this.request(
+      'POST',
+      `/envelopes/${encodeURIComponent(envelopeId)}/signers/${encodeURIComponent(signerId)}/embedded-link`,
+      { body, auth: true, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    )) as EmbeddedLink;
+  }
+
   // ── Conveniences ───────────────────────────────────────────────────
 
   /**
@@ -577,6 +670,8 @@ export class DocSigningClient {
         description: input.description,
         signingOrder: input.signingOrder,
         signers: normalizeSigners(input.signers, document.pageCount, input.signingOrder),
+        groups: input.groups,
+        allowEmbeddedSigning: input.allowEmbeddedSigning,
         expiresInDays: input.expiresInDays,
       },
       step('create'),
@@ -586,9 +681,11 @@ export class DocSigningClient {
   }
 
   /**
-   * Poll an envelope until every signer has signed and the signed copy is
-   * sealed. Resolves with the completed envelope. Rejects with
-   * `DocSigningIncompleteError` if it is voided, expires or fails, and with
+   * Poll an envelope until every signer has signed (with signer groups: every
+   * group has reached its threshold) and the signed copy is sealed. Resolves
+   * with the completed envelope. Rejects with `DocSigningIncompleteError` if
+   * it is voided, expires or fails, or a signer group can no longer reach its
+   * threshold, and with
    * `DocSigningTimeoutError` when `timeoutMs` passes first — signing waits on
    * people, so a timeout says nothing about the envelope; poll again later.
    */
@@ -616,6 +713,11 @@ export class DocSigningClient {
         opts.onPoll?.(last);
         if (last.status === 'completed') return last;
         if (last.status === 'voided' || last.status === 'expired' || last.status === 'failed') {
+          throw new DocSigningIncompleteError(last);
+        }
+        // The server leaves such an envelope `active` and never finalizes
+        // it: waiting on would only ever end in the timeout.
+        if (last.status === 'active' && last.groups?.some((group) => group.status === 'failed')) {
           throw new DocSigningIncompleteError(last);
         }
       } catch (err) {

@@ -1,5 +1,6 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
+import { printable } from '@bkey/doc-verify';
 import { createHash } from 'node:crypto';
 import type { AuditEvent, Envelope, SignerShorthand, VerificationResult } from '@bkey/sdk';
 
@@ -137,10 +138,29 @@ export function formatEnvelope(envelope: Envelope): string[] {
     for (const s of envelope.signers) {
       const when = s.signedAt ?? s.rejectedAt;
       const role = s.role && s.role !== 'signer' ? ` [${s.role}]` : '';
-      lines.push(`    ${s.status.padEnd(8)} ${signerLabel(s)}${role}${when ? `  ${when}` : ''}`);
+      const group = envelope.groups?.find((g) => g.id === s.groupId);
+      const member = group ? ` [group: ${group.name}]` : '';
+      const embedded = s.deliverBy === 'embedded' ? ' [embedded link only]' : '';
+      lines.push(
+        `    ${s.status.padEnd(8)} ${signerLabel(s)}${role}${member}${embedded}${when ? `  ${when}` : ''}`,
+      );
     }
   }
-  return lines;
+  if (envelope.groups?.length) {
+    lines.push('  Signer groups:');
+    for (const g of envelope.groups) {
+      const state =
+        g.status === 'met'
+          ? 'reached'
+          : g.status === 'failed'
+            ? 'can no longer be reached: this request cannot complete'
+            : 'open';
+      lines.push(`    ${g.name}: ${g.threshold} of ${g.size} required; ${g.signed} signed (${state})`);
+    }
+  }
+  // Titles, names and group names are whatever the sender typed: nothing in
+  // them may move the cursor, recolour the terminal or reverse the reading.
+  return lines.map(printable);
 }
 
 export function formatEnvelopeRow(envelope: Envelope): string {
@@ -154,7 +174,11 @@ export function formatAuditEvent(event: AuditEvent): string {
 
 export function formatVerification(v: VerificationResult): string[] {
   const lines = [
-    v.verified ? 'Verified: every signer signed and every signature checks.' : 'NOT verified.',
+    !v.verified
+      ? 'NOT verified.'
+      : v.groups?.length
+        ? 'Verified: every signer outside a group signed, every signer group reached its threshold, and every signature checks.'
+        : 'Verified: every signer signed and every signature checks.',
     `  Envelope:    ${v.signingRequestBundleId}`,
   ];
   if (v.title) lines.push(`  Title:       ${v.title}`);
@@ -168,7 +192,15 @@ export function formatVerification(v: VerificationResult): string[] {
         : s.signatureValid
           ? 'signature valid'
           : `signature INVALID${s.signatureFailure ? ` (${s.signatureFailure})` : ''}`;
-    lines.push(`  ${s.status.padEnd(8)} ${signerLabel(s)} [${s.role}] — ${check}`);
+    const group = s.group ? ` [group: ${s.group}]` : '';
+    lines.push(`  ${s.status.padEnd(8)} ${signerLabel(s)} [${s.role}]${group} — ${check}`);
+    // Never listed as if BKey, a mailbox or a key had identified them.
+    if (s.assurance === 'embedded_sender_vouched') {
+      lines.push(`           ${s.identityStatement ?? 'Identified by the sender, not by BKey'}`);
+    }
   }
-  return lines;
+  for (const g of v.groups ?? []) lines.push(`  Group ${g.name}: ${g.summary}`);
+  // Every string here is the sender's or a signer's: the title, the names,
+  // the group names, and the sender's name inside the identity statement.
+  return lines.map(printable);
 }

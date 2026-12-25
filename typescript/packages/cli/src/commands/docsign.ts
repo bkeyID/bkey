@@ -10,7 +10,7 @@ import {
   DocSigningTimeoutError,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, verifyPdf } from '@bkey/doc-verify';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, printable, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -335,7 +335,11 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         } else if (e instanceof DocSigningTimeoutError) {
           printErr(`Still waiting on signers. The request stays open: bkey docsign status ${envelope.id}`);
         } else if (e instanceof DocSigningIncompleteError) {
-          printErr(`The request ended as ${e.envelope.status} before everyone signed.`);
+          printErr(
+            e.reason === 'group_threshold_unreachable'
+              ? `${printable(e.message)}. It stays open until it is voided or expires: bkey docsign status ${envelope.id}`
+              : `The request ended as ${e.envelope.status} before everyone signed.`,
+          );
         } else {
           printErr(`Failed while waiting: ${e.message}${apiErr ? hint(apiErr) : ''}`);
           printErr(`The request was sent and stays open: bkey docsign status ${envelope.id}`);

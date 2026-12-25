@@ -45,16 +45,19 @@ export type {
   DocSigningErrorReason,
   DocSigningTransport,
 } from './doc-signing.js';
-export { TERMINAL_ENVELOPE_STATUSES } from './doc-signing-types.js';
+export { DOCSIGN_EMBED_SCOPE, TERMINAL_ENVELOPE_STATUSES } from './doc-signing-types.js';
 export type {
   AuditEvent,
+  CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
   DocSigningCallOptions,
   DocSigningDocument,
   DocSigningPage,
   DocSigningWriteOptions,
   DocumentDownload,
+  EmbeddedLink,
   Envelope,
+  EnvelopeGroup,
   EnvelopeSigner,
   EnvelopeStatus,
   ListEnvelopesParams,
@@ -62,6 +65,9 @@ export type {
   PlacementType,
   SendForSignatureInput,
   SendForSignatureResult,
+  SignerAssurance,
+  SignerDelivery,
+  SignerGroupInput,
   SignerInput,
   SignerRole,
   SignerShorthand,
@@ -69,6 +75,7 @@ export type {
   SigningOrder,
   UploadDocumentInput,
   VerificationResult,
+  VerifiedGroup,
   VerifiedSigner,
   WaitForCompletionOptions,
 } from './doc-signing-types.js';
