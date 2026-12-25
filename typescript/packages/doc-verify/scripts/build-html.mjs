@@ -6,8 +6,9 @@
 // check what the sources at hand produce.
 
 import { createHash } from 'node:crypto';
+import { realpathSync } from 'node:fs';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { build } from 'esbuild';
 
@@ -71,9 +72,27 @@ export async function buildHtml() {
   return { html, csp, script, style };
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+/** Whether this file is what `node` was started with, whatever links the path given went through. */
+function isEntryPoint() {
+  if (!process.argv[1]) return false;
+  try {
+    return realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  const at = process.argv.indexOf('--out');
+  const target = at === -1 ? HTML_FILE : resolve(process.argv[at + 1] ?? '');
   const { html } = await buildHtml();
-  await mkdir(dirname(HTML_FILE), { recursive: true });
-  await writeFile(HTML_FILE, html);
-  console.log(`${HTML_FILE}\n${Buffer.byteLength(html)} bytes\nSHA-256 ${createHash('sha256').update(html).digest('hex')}`);
+  await mkdir(dirname(target), { recursive: true });
+  await writeFile(target, html);
+  // Said only of what is on disk: a build that wrote nothing must not exit 0.
+  const written = await readFile(target);
+  if (written.length === 0 || !written.equals(Buffer.from(html))) {
+    console.error(`build-html: ${target} was not written`);
+    process.exit(1);
+  }
+  console.log(`${target}\n${written.length} bytes\nSHA-256 ${createHash('sha256').update(written).digest('hex')}`);
 }

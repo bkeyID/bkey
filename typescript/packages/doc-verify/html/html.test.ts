@@ -1,6 +1,11 @@
 // copyright © 2026 bkey inc. all rights reserved.
 
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { DEFAULT_MAX_PDF_BYTES } from '../src/extract.js';
 // @ts-expect-error a plain script with no types of its own
@@ -79,6 +84,28 @@ describe('the built bkey-doc-verify.html', () => {
   it('is the same file every time it is built', async () => {
     expect(((await buildHtml()) as { html: string }).html === html).toBe(true);
   });
+});
+
+describe('scripts/build-html.mjs, run as a command', () => {
+  it('writes the file when started through a linked folder, and exits 0 only having written it', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'bkey-doc-verify-build-'));
+    try {
+      // The package reached by another path, as /tmp reaches /private/tmp on a Mac.
+      const link = join(dir, 'linked');
+      symlinkSync(fileURLToPath(new URL('..', import.meta.url)), link, 'dir');
+      const target = join(dir, 'out', 'page.html');
+      const run = spawnSync(process.execPath, [join(link, 'scripts', 'build-html.mjs'), '--out', target], { encoding: 'utf8' });
+      expect([run.status, run.stderr]).toEqual([0, '']);
+      const written = readFileSync(target, 'utf8');
+      expect(written === html).toBe(true);
+      expect(run.stdout).toContain(`SHA-256 ${createHash('sha256').update(written).digest('hex')}`);
+      // Somewhere it cannot write: not a silent 0.
+      const refused = spawnSync(process.execPath, [join(link, 'scripts', 'build-html.mjs'), '--out', join(target, 'under-a-file.html')], { encoding: 'utf8' });
+      expect(refused.status).not.toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
 
 describe('what the page does with the chosen files', () => {

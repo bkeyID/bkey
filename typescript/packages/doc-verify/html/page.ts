@@ -32,30 +32,34 @@ function chosenLine(input: HTMLInputElement): void {
   byId(`${input.id}-chosen`).textContent = file ? `Chosen: ${printable(file.name)} (${file.size} bytes)` : '';
 }
 
-/** Runs are numbered so that a slow check never overwrites a later one. */
-let run = 0;
+/** Checks are numbered: only the latest one started may touch the button, the busy mark or the result. */
+let latest = 0;
+/** Checks up to this number were started before an input changed: their result is not shown. */
+let stale = 0;
 
 async function runCheck(): Promise<void> {
-  const mine = ++run;
+  const mine = ++latest;
   clear();
   button.disabled = true;
   region.setAttribute('aria-busy', 'true');
-  let lines: string[];
-  let status: string;
+  let outcome: Awaited<ReturnType<typeof check>> | undefined;
   try {
-    ({ lines, status } = await check({
+    outcome = await check({
       signed: signed.files?.[0] ?? null,
       original: original.files?.[0] ?? null,
       expected: expected.value,
-    }));
+    });
   } finally {
-    button.disabled = false;
-    region.removeAttribute('aria-busy');
+    // An earlier check that ends while a later one runs leaves all of this to the later one.
+    if (mine === latest) {
+      button.disabled = false;
+      region.removeAttribute('aria-busy');
+    }
   }
-  if (mine !== run) return;
+  if (mine !== latest || mine <= stale || !outcome) return;
   region.hidden = false;
-  region.setAttribute('data-status', status);
-  output.textContent = lines.join('\n');
+  region.setAttribute('data-status', outcome.status);
+  output.textContent = outcome.lines.join('\n');
 }
 
 form.addEventListener('submit', (event) => {
@@ -65,7 +69,7 @@ form.addEventListener('submit', (event) => {
 
 for (const input of [signed, original]) {
   input.addEventListener('change', () => {
-    run++;
+    stale = latest;
     chosenLine(input);
     clear();
   });
@@ -88,7 +92,7 @@ for (const input of [signed, original]) {
   });
 }
 expected.addEventListener('input', () => {
-  run++;
+  stale = latest;
   clear();
 });
 

@@ -171,6 +171,60 @@ describe('bkey-doc-verify.html, opened from disk in a browser with the network o
     await page.close();
   }, 60_000);
 
+  it('leaves the button disabled and the region busy until the latest check ends, when an earlier one ends first', async () => {
+    const { page, errors } = await open();
+    const valid = all.find((c) => c.name === 'valid')!;
+    await page.setInputFiles('#signed', pathOf(valid, valid.signed));
+    // Each read of a file now waits until the test lets it go, in the order the reads began.
+    await page.evaluate(() => {
+      const gates: (() => void)[] = [];
+      (window as unknown as { __gates: (() => void)[] }).__gates = gates;
+      const read = File.prototype.arrayBuffer;
+      File.prototype.arrayBuffer = async function (this: File) {
+        await new Promise<void>((resolve) => gates.push(resolve));
+        return read.call(this);
+      };
+    });
+    const state = () =>
+      page.evaluate(() => ({
+        disabled: (document.getElementById('check') as HTMLButtonElement).disabled,
+        busy: document.getElementById('result-region')!.getAttribute('aria-busy'),
+        text: document.getElementById('result')!.textContent,
+        waiting: (window as unknown as { __gates: unknown[] }).__gates.length,
+      }));
+    const release = (index: number) =>
+      page.evaluate(async (i) => {
+        (window as unknown as { __gates: (() => void)[] }).__gates[i]!();
+        // Let the check that was waiting run to its end.
+        await new Promise((resolve) => setTimeout(resolve, 300));
+      }, index);
+
+    await page.click('#check');
+    // The button is disabled, so the second check is started as a script would.
+    await page.evaluate(() => (document.getElementById('form') as HTMLFormElement).requestSubmit());
+    await page.waitForFunction(() => (window as unknown as { __gates: unknown[] }).__gates.length === 2);
+    expect(await state()).toEqual({ disabled: true, busy: 'true', text: '', waiting: 2 });
+
+    await release(0);
+    expect(await state()).toEqual({ disabled: true, busy: 'true', text: '', waiting: 2 });
+
+    await release(1);
+    await page.waitForSelector('#result-region[data-status="unverifiable"]');
+    const done = await state();
+    expect([done.disabled, done.busy]).toEqual([false, null]);
+    expect(done.text).toBe((await commandOutput(all.find((c) => c.name === 'no original')!)).join('\n'));
+
+    // A check that an input change overtook frees the button and shows nothing.
+    await page.click('#check');
+    await page.waitForFunction(() => (window as unknown as { __gates: unknown[] }).__gates.length === 3);
+    await page.fill('#expected', 'did:bkey:z6MkSomeoneElse');
+    await release(2);
+    expect(await state()).toEqual({ disabled: false, busy: null, text: '', waiting: 3 });
+    expect(await page.isHidden('#result-region')).toBe(true);
+    expect(errors).toEqual([]);
+    await page.close();
+  }, 60_000);
+
   it('made no request at all', () => {
     expect(requests).toEqual([]);
   });
