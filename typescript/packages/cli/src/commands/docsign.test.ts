@@ -9,7 +9,7 @@ import { BKey, DocSigningError, DocSigningIncompleteError, DocSigningTimeoutErro
 import type { Envelope } from '@bkey/sdk';
 import { canonicalSha256Hex } from '@bkey/doc-verify';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
-import { matchFingerprint, parseGroups, parseSigner, publicApiUrl, safePdfName, sha256Hex } from '../lib/docsign.js';
+import { matchFingerprint, parseGroups, parseSigner, publicApiUrl, safePdfName, sha256Hex, writeFileAtomic } from '../lib/docsign.js';
 
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
 const PDF = Buffer.from('%PDF-1.7\n%test\n');
@@ -968,6 +968,16 @@ describe('bkey docsign certificate', () => {
     }
   });
 
+  it('saves under the longest file name the disk allows', async () => {
+    const h = harness();
+    h.api.getCertificate.mockResolvedValue(answer);
+    const target = join(dir, `${'a'.repeat(246)}.pdf`);
+    expect(await h.run('certificate', ID, '-o', target)).toBe(0);
+    expect(h.err).toEqual([]);
+    expect(readFileSync(target).equals(CERT)).toBe(true);
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
   it("reports the server's refusal and writes nothing", async () => {
     const h = harness();
     const target = join(dir, 'none.pdf');
@@ -979,6 +989,61 @@ describe('bkey docsign certificate', () => {
     expect(await h.run('certificate', ID, '-o', target, '--json')).toBe(1);
     expect(h.json().error).toEqual({ code: 'failed_precondition', reason: 'not_completed', status: 412, message: 'doc-signing: envelope is not completed' });
     expect(existsSync(target)).toBe(false);
+  });
+});
+
+describe('writeFileAtomic', () => {
+  const code = (name: string) => Object.assign(new Error(name), { code: name });
+  const temps = () => readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  const bytes = new Uint8Array(Buffer.from('%PDF-new'));
+
+  it('where the disk has no hard links, makes the target itself, and still never replaces a file', () => {
+    for (const refusal of ['EPERM', 'ENOTSUP', 'EXDEV']) {
+      const target = join(dir, `${refusal}.pdf`);
+      const link = vi.fn(() => {
+        throw code(refusal);
+      });
+      writeFileAtomic(target, bytes, false, { write: writeFileSync, link });
+      expect(link).toHaveBeenCalledTimes(1);
+      expect(readFileSync(target, 'utf8')).toBe('%PDF-new');
+      // The name is taken now: the same call fails with EEXIST and the file stays.
+      writeFileSync(target, 'kept');
+      expect(() => writeFileAtomic(target, bytes, false, { write: writeFileSync, link })).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+      expect(readFileSync(target, 'utf8')).toBe('kept');
+    }
+    expect(temps()).toEqual([]);
+  });
+
+  it('leaves nothing behind when a write fails partway: not the temporary file, not half a target', () => {
+    const partial = (failAt: (path: string) => boolean) => (path: string, data: Uint8Array, options: { flag: 'wx' }) => {
+      if (!failAt(path)) return writeFileSync(path, data, options);
+      writeFileSync(path, data.subarray(0, 3), options);
+      throw code('ENOSPC');
+    };
+    const target = join(dir, 'partial.pdf');
+    // The temporary write fails.
+    expect(() => writeFileAtomic(target, bytes, false, { write: partial((path) => path.endsWith('.tmp')), link: () => undefined })).toThrow(expect.objectContaining({ code: 'ENOSPC' }));
+    expect([temps(), existsSync(target)]).toEqual([[], false]);
+    // No hard links, and then the write of the target itself fails.
+    const noLink = () => {
+      throw code('EPERM');
+    };
+    expect(() => writeFileAtomic(target, bytes, false, { write: partial((path) => path === target), link: noLink })).toThrow(expect.objectContaining({ code: 'ENOSPC' }));
+    expect([temps(), existsSync(target)]).toEqual([[], false]);
+  });
+
+  it('with force replaces the file; the temporary name is short and beside the target', () => {
+    const seen: string[] = [];
+    const write = (path: string, data: Uint8Array, options: { flag: 'wx' }) => {
+      seen.push(path);
+      writeFileSync(path, data, options);
+    };
+    writeFileAtomic(pdfPath, bytes, true, { write, link: () => undefined });
+    expect(readFileSync(pdfPath, 'utf8')).toBe('%PDF-new');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.slice(0, dir.length + 1)).toBe(`${dir}/`);
+    expect(seen[0]!.slice(dir.length + 1)).toMatch(/^\.bkey-[0-9a-f]{8}\.tmp$/);
+    expect(temps()).toEqual([]);
   });
 });
 

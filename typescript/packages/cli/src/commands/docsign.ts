@@ -1,8 +1,7 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { Command, InvalidArgumentError } from 'commander';
-import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, fstatSync, linkSync, openSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, fstatSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
 import {
   BKey,
@@ -39,6 +38,7 @@ import {
   repeatedSigner,
   safePdfName,
   sha256Hex,
+  writeFileAtomic,
 } from '../lib/docsign.js';
 import { addTemplateCommands } from './docsign-templates.js';
 
@@ -173,23 +173,6 @@ function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
     return { path, bytes: bytes.subarray(0, length) };
   } finally {
     closeSync(fd);
-  }
-}
-
-/**
- * Write a whole file or none of it: the bytes go to a new file beside the
- * target, which then takes the target's name in one step. Without `force` an
- * existing target is left as it is and the error's code is `EEXIST`.
- */
-function writeFileAtomic(target: string, bytes: Uint8Array, force: boolean): void {
-  const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
-  writeFileSync(temp, bytes, { flag: 'wx' });
-  try {
-    if (force) return renameSync(temp, target);
-    // A link fails if the name is taken, where a rename would replace it.
-    linkSync(temp, target);
-  } finally {
-    rmSync(temp, { force: true });
   }
 }
 

@@ -1,7 +1,9 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
 import { printable } from '@bkey/doc-verify';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
+import { linkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import type {
   AuditEvent,
   Envelope,
@@ -409,4 +411,50 @@ export function formatVerification(v: VerificationResult): string[] {
   // Every string here is the sender's or a signer's: the title, the names,
   // the group names, and the sender's name inside the identity statement.
   return lines.map(printable);
+}
+
+/** What `writeFileAtomic` does to the disk. Replaced in tests. */
+export interface AtomicWriteIo {
+  write: (path: string, bytes: Uint8Array, options: { flag: 'wx' }) => void;
+  link: (from: string, to: string) => void;
+}
+
+/**
+ * Write a whole file or none of it: the bytes go to a new file in the
+ * target's folder, which then takes the target's name in one step. Without
+ * `force` an existing target is left as it is and the error's code is
+ * `EEXIST`.
+ *
+ * The temporary name is short and does not grow with the target's, so a
+ * target with the longest name the disk allows can still be written.
+ */
+export function writeFileAtomic(
+  target: string,
+  bytes: Uint8Array,
+  force: boolean,
+  io: AtomicWriteIo = { write: writeFileSync, link: linkSync },
+): void {
+  const temp = join(dirname(target), `.bkey-${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    // Inside the try: a write that fails partway leaves no temporary file.
+    io.write(temp, bytes, { flag: 'wx' });
+    if (force) return renameSync(temp, target);
+    try {
+      // A link fails if the name is taken, where a rename would replace it.
+      io.link(temp, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+      // No hard links here (exFAT, FAT32, some network mounts). Make the
+      // target itself, only if the name is free, and leave no part of it
+      // behind if the write fails.
+      try {
+        io.write(target, bytes, { flag: 'wx' });
+      } catch (failed) {
+        if ((failed as NodeJS.ErrnoException).code !== 'EEXIST') rmSync(target, { force: true });
+        throw failed;
+      }
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
