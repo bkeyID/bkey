@@ -391,7 +391,8 @@ export interface DocSigningCallOptions {
 export interface DocSigningWriteOptions extends DocSigningCallOptions {
   /**
    * Sent as `X-Idempotency-Key`. Repeat a call with the same key and the same
-   * input and the server replays the first response instead of acting twice.
+   * input and the server replays its first response instead of acting twice,
+   * if that response was a success. After an error the key is free again.
    * 1–128 printable ASCII characters. A fresh key is generated when omitted.
    */
   idempotencyKey?: string;
