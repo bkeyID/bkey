@@ -30,6 +30,8 @@ export type {
   DidDocument,
   DidResolver,
   Finding,
+  GroupOutcome,
+  GroupResult,
   ReasonCode,
   SignedField,
   SignerResult,
@@ -44,4 +46,5 @@ export {
   type AttestationMethod,
   type ServerKey,
 } from './attestation.js';
-export { exitCodeFor, formatResult, jsonLine, printable } from './format.js';
+export { exitCodeFor, formatResult, jsonLine, printable, signerLabel } from './format.js';
+export { groupSummary } from './groups.js';

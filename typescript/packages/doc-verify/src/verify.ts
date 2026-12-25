@@ -20,10 +20,12 @@ import { asBytes, base64Bytes, base64Text, sha256Hex, toHex, utf8Bytes } from '.
 import { canonicalSha256Hex } from './canonical.js';
 import { extractProof } from './extract.js';
 import { FIELD_TYPES, fieldValuesHash, type FieldType, type HashedField } from './fields.js';
+import { bindSignersToGroups, readGroups, settleGroups, type StatedGroup } from './groups.js';
 import { verifyTextSignature } from './keys.js';
 import type {
   CheckNote,
   Finding,
+  GroupResult,
   ReasonCode,
   SignedField,
   SignerResult,
@@ -623,6 +625,16 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     return failed('unverifiable', 'field_type_unknown', 'The proof has a field of a kind this package does not know, so it cannot say what was signed.');
   }
 
+  // Signer groups ("any M of these N"). Absent: the proof has none, and is
+  // read as it always was. Present: refused here if it cannot be an honest
+  // account of the signers above.
+  let statedGroups: StatedGroup[] = [];
+  if (p.groups !== undefined) {
+    const read = readGroups(p.groups, ids);
+    if (!read.ok) return failed(read.status, read.reason, read.detail);
+    statedGroups = read.groups;
+  }
+
   const named = { envelopeId, documentHash };
   const notChecked: CheckNote[] = [];
   let document: Finding;
@@ -648,12 +660,16 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     });
   }
 
-  const signers: SignerResult[] = [];
+  const checkedSigners: SignerResult[] = [];
   for (const [index, entry] of entries.entries()) {
-    signers.push(await checkSigner(named, entry, index, options));
+    checkedSigners.push(await checkSigner(named, entry, index, options));
   }
+  // Also with no group stated: a signer who signed as a member of one is
+  // then a signer whose group the proof does not account for.
+  const signers = bindSignersToGroups(statedGroups, entries, checkedSigners);
+  const groups: GroupResult[] = settleGroups(statedGroups, signers, entries);
 
-  const all: Finding[] = [...signers, document];
+  const all: Finding[] = [...signers, ...groups, document];
   // A proof for another envelope than the one asked about is the wrong
   // file, however sound it is: that comes first.
   const otherEnvelope =
@@ -693,6 +709,27 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
       text: "Anything of an email-link signer's own. They hold no key: \"valid\" for them means BKey's record says someone with access to that mailbox typed that name and agreed. It rests on BKey's word and on the serverKeys you supplied.",
     });
   }
+  if (groups.length > 0) {
+    checked.push({
+      code: 'groups',
+      text: 'For each signer group: who signed was counted again from the signatures that check, each distinct signer once, and compared with the threshold; what the proof says of the outcome was not relied on. For each member who signed with their own key: that the request they signed names this group, its name, its threshold and its size.',
+    });
+    notChecked.push({
+      code: 'group_members',
+      text: 'Who else was in a signer group. The members listed as not having signed, their names and why (not needed, declined, did not sign) are the proof\'s word; no signature covers them.',
+    });
+    const counted = new Set(groups.flatMap((group) => group.signed));
+    notChecked.push({
+      code: 'group_member_identity',
+      text: 'That a signer counted toward a group was a member of it, and that the signers counted are different people. Nothing in the file shows either: the proof names a member only by a row id, and anyone holding the PDF can make a key, sign a request that names this envelope, document and group, and list it under a seat nobody signed for. What was checked is only that no two counted signers share a DID, a key, or (for a signer with no key) the address in BKey\'s record. Compare each counted signer\'s DID with the people you expect.',
+    });
+    if (signers.some((s) => (s.assurance === 'email_link' || s.assurance === 'embedded_sender_vouched') && counted.has(s.signerId))) {
+      notChecked.push({
+        code: 'group_rule_email_link',
+        text: "That a group member who holds no key (who signed from an email link, or from a link the sender showed them) signed under the group's rule. BKey's record of such a signing does not name the group, its threshold or its size; only a member who signed with their own key signed those.",
+      });
+    }
+  }
   if (signers.some((s) => s.assurance === 'embedded_sender_vouched')) {
     if (signers.some((s) => s.assurance === 'embedded_sender_vouched' && s.status === 'valid')) {
       checked.push({
@@ -725,6 +762,7 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     },
     document,
     signers,
+    ...(groups.length > 0 ? { groups } : {}),
     checked,
     notChecked: [...notChecked, ...ALWAYS_NOT_CHECKED],
   };

@@ -76,7 +76,33 @@ export type ReasonCode =
    */
   | 'attestation_mismatch'
   /** A way of signing this package does not know. */
-  | 'assurance_unknown';
+  | 'assurance_unknown'
+  /** The proof's `groups` is not a list of signer groups, or a group in it is missing a part. */
+  | 'groups_malformed'
+  /**
+   * A signer group in the proof, or what a member signed about their group
+   * (`payload.quorum`), says something this package does not know, which
+   * could change what it means.
+   */
+  | 'groups_unsupported'
+  /**
+   * One member listed twice (in two groups, twice in one, or as signed and
+   * not signed), two groups with one id, or one signer standing as two
+   * members of a group: the same DID, key or address under two ids.
+   */
+  | 'group_member_duplicate'
+  /** A group counts as signed a member who has no entry in the proof's `signers`. */
+  | 'group_member_unknown'
+  /** Someone a group lists as not having signed (not needed, declined, did not sign) is among the signers. */
+  | 'group_non_signer_signed'
+  /** A group lists more members than its size. */
+  | 'group_size_mismatch'
+  /** What a member signed about their group is not what the proof says of it, or only one of the two names a group. */
+  | 'quorum_mismatch'
+  /** Fewer of a group's signatures check than its threshold, or the proof itself says it fell short. */
+  | 'group_threshold_not_met'
+  /** A group reaches its threshold only with signatures that could not be checked either way. */
+  | 'group_threshold_unconfirmed';
 
 export interface Finding {
   status: Status;
@@ -197,6 +223,45 @@ export interface SignerResult extends Finding {
    * whose record names no positions, by field id.
    */
   fields: SignedField[];
+  /**
+   * Present only for a signer a signer group lists as signed: that group's
+   * `groupId` in `VerifyResult.groups`.
+   */
+  groupId?: string;
+}
+
+/** Why a member of a signer group is not among the signers, in the proof's word. */
+export type GroupOutcome = 'not_needed' | 'declined' | 'did_not_sign';
+
+/**
+ * One signer group ("any M of these N must sign"). `status` is `valid` only
+ * when at least `threshold` of its members have a result of `valid`: counted
+ * here, never read from the proof.
+ */
+export interface GroupResult extends Finding {
+  groupId: string;
+  name: string;
+  /** How many members had to sign. */
+  threshold: number;
+  /** How many members the group had. */
+  size: number;
+  /** Whether `signed` holds at least `threshold` members. Counted, not the proof's `met`. */
+  met: boolean;
+  /** `signerId`s of the distinct members whose signature checks. Only these count. */
+  signed: string[];
+  /**
+   * `signerId`s the proof lists as signed that were not counted: the
+   * signature did not check or could not be checked, or the signer is one
+   * already counted under another id.
+   */
+  notCounted: string[];
+  /**
+   * The members who are not signers of this document, and why. The proof's
+   * word: no signature covers who they are or why they did not sign.
+   */
+  notSigned: { signerId: string; name: string | null; outcome: GroupOutcome }[];
+  /** One line for a person: "2 of 3 required; 2 signed (A and B)". Do not parse it. */
+  summary: string;
 }
 
 export interface CheckNote {
@@ -219,6 +284,12 @@ export interface VerifyResult extends Finding {
   /** Whether the original supplied is the document the proof names. */
   document: Finding;
   signers: SignerResult[];
+  /**
+   * Present only when the proof has signer groups: one entry per group. A
+   * document with no group has no such member, and every entry in `signers`
+   * is all there is to report.
+   */
+  groups?: GroupResult[];
   /** What was checked, and passed or failed. */
   checked: CheckNote[];
   /** What this result does not tell you. Read it before relying on `valid`. */

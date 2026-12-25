@@ -1,6 +1,6 @@
 // copyright © 2026 bkey inc. all rights reserved.
 
-import type { Finding, SignedField, SignerResult, VerifyResult } from './types.js';
+import type { Finding, GroupOutcome, GroupResult, SignedField, SignerResult, VerifyResult } from './types.js';
 
 const WORD = { valid: 'VALID', invalid: 'INVALID', unverifiable: 'UNVERIFIABLE' } as const;
 
@@ -20,12 +20,37 @@ const vouchedFor = (signer: SignerResult) => signer.identityStatement !== undefi
 
 const lowerFirst = (text: string) => text.charAt(0).toLowerCase() + text.slice(1);
 
-function signerLines(signer: SignerResult): string[] {
-  const who = vouchedFor(signer)
+/** How a signer is named in a line of text: by what was checked, never by an unsigned name. */
+export function signerLabel(signer: SignerResult): string {
+  return vouchedFor(signer)
     ? `${signer.typedName ?? 'A signer'} (${lowerFirst(signer.identityStatement!)})`
     : signer.assurance === 'email_link'
       ? `${signer.typedName ?? 'A signer'} (signed from an email link)`
       : (signer.signerDid ?? `signer ${signer.signerId}`);
+}
+const OUTCOME: Record<GroupOutcome, string> = {
+  not_needed: 'not needed',
+  declined: 'declined',
+  did_not_sign: 'did not sign',
+};
+
+function groupLines(group: GroupResult, signers: SignerResult[]): string[] {
+  const lines = [`  ${group.name}: ${group.summary}: ${verdict(group)}`];
+  if (group.detail) lines.push(`     ${group.detail}`);
+  const label = (id: string) => {
+    const signer = signers.find((s) => s.signerId === id);
+    return signer ? signerLabel(signer) : `signer ${id}`;
+  };
+  for (const id of group.notCounted) lines.push(`     Listed as signed, not counted: ${label(id)}`);
+  // Never among the signers: these people did not sign this document.
+  for (const member of group.notSigned) {
+    lines.push(`     Did not sign, as the proof says: ${member.name ?? 'an unnamed member'} (${OUTCOME[member.outcome]})`);
+  }
+  return lines;
+}
+
+function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[] {
+  const who = signerLabel(signer);
   const lines = [`  ${signer.index + 1}. ${who}: ${verdict(signer)}`];
   if (signer.detail) lines.push(`     ${signer.detail}`);
   if (signer.keyBinding === 'self_certifying') {
@@ -41,6 +66,8 @@ function signerLines(signer: SignerResult): string[] {
       "     The sender's own product gave this signer the link. The sender vouches for who they were; BKey did not check, and nobody showed control of a mailbox or of a key.",
     );
   }
+  const group = groups.find((g) => g.groupId === signer.groupId);
+  if (group) lines.push(`     One of the signer group ${group.name}: any ${group.threshold} of its ${group.size} members had to sign.`);
   for (const field of signer.fields) lines.push(`     ${answer(field)}`);
   return lines;
 }
@@ -66,8 +93,11 @@ export function formatResult(result: VerifyResult, name = 'This PDF'): string[] 
       `Original supplied: ${verdict(result.document)}`,
       '',
       'Signers:',
-      ...result.signers.flatMap(signerLines),
+      ...result.signers.flatMap((signer) => signerLines(signer, result.groups)),
     );
+    if (result.groups) {
+      lines.push('', 'Signer groups:', ...result.groups.flatMap((group) => groupLines(group, result.signers)));
+    }
   }
   if (result.checked.length > 0) {
     lines.push('', 'Checked:', ...result.checked.map((note) => `  - ${note.text}`));
