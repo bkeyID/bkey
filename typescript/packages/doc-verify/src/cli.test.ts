@@ -77,6 +77,8 @@ describe('bkey-doc-verify', () => {
       expect([code, err[0], err.at(-1)], bad).toEqual([64, '--signer takes a DID, such as did:bkey:z6Mk...', USAGE]);
     }
     expect((await run([...base, '--signer'], files)).code).toBe(64);
+    const big = await run(['big.pdf', '--signer', stranger, '--json'], { 'big.pdf': 'too_large' });
+    expect(JSON.parse(big.out[0]!)).toMatchObject({ reason: 'pdf_too_large', expectedSigners: [stranger] });
   });
 
   it('exits 2 without the original, and says why on the first lines', async () => {

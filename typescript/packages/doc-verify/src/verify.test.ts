@@ -580,6 +580,25 @@ describe('a proof written by a stranger under a DID they just made', () => {
     expect(brief(missing)).toEqual(['invalid', 'expected_signer_missing', ['valid:-']]);
     const extra = await check([anna, ben], {}, { expectedSigners: [anna.signerDid] });
     expect(brief(extra)).toEqual(['unverifiable', 'signer_not_expected', ['valid:-', 'unverifiable:signer_not_expected']]);
+    // The DID an entry names is not signed until its signature checks: a junk
+    // entry under the expected DID does not make "missing" into "cannot tell".
+    const junk = { ...ben, signedMessage: ben.signedMessage.replace('Lease', 'Loan') };
+    const { publicKeyMultibase: _key, ...keyless } = ben;
+    for (const [entry, reason] of [[junk, 'bad_signature'], [keyless, 'key_not_in_proof']] as const) {
+      const result = await check([anna, entry], {}, { expectedSigners: [anna.signerDid, ben.signerDid] });
+      expect(result, reason).toMatchObject({ status: 'invalid', reason: reason === 'bad_signature' ? 'bad_signature' : 'expected_signer_missing' });
+      expect(result.signers[1]!.reason).toBe(reason);
+    }
+    const junkOnly = await verifyProof(proofOf(documentHash, [keyless]), { original, expectedSigners: [ben.signerDid] });
+    expect(brief(junkOnly)).toEqual(['invalid', 'expected_signer_missing', ['unverifiable:key_not_in_proof']]);
+    // A key signed under the expected DID, which is named after another key
+    // (a replaced key): nobody can tell from the file. Not a pass, not a finding.
+    const rotated = signerEntry({ documentHash, did: ben.signerDid });
+    const cannotTell = await check([rotated], {}, { expectedSigners: [ben.signerDid] });
+    expect(brief(cannotTell)).toEqual(['unverifiable', 'did_resolution_required', ['unverifiable:did_resolution_required']]);
+    expect(await verifyProof({ type: 'nope' }, { expectedSigners: [ben.signerDid, ben.signerDid] })).toMatchObject({ reason: 'proof_malformed', expectedSigners: [ben.signerDid] });
+    expect((await verifyPdf(original, { expectedSigners: [ben.signerDid] })).expectedSigners).toEqual([ben.signerDid]);
+    expect('expectedSigners' in (await verifyPdf(original))).toBe(false);
     // An empty list expects nobody; it is not the same as no list.
     expect(brief(await check([anna], {}, { expectedSigners: [] }))).toEqual(['unverifiable', 'signer_not_expected', ['unverifiable:signer_not_expected']]);
     // Compared letter for letter, and a failed check keeps its own reason.

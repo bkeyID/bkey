@@ -1006,6 +1006,15 @@ describe('bkey docsign verify', () => {
       expect(await h.run('verify', '--file', pdfPath, '--offline', '--original', dir)).toBe(1);
       expect(await h.run('verify', ID, '--original', pdfPath)).toBe(1);
       expect(h.err.at(-1)).toContain('--original is only used with --offline');
+      // Said first, whatever else is wrong: here there is no id and no file either.
+      expect(await h.run('verify', '--signer', 'did:bkey:z6MkSomeone')).toBe(1);
+      expect(h.err.at(-1)).toContain('--signer is only used with --offline');
+      expect(await h.run('verify', '--original', pdfPath)).toBe(1);
+      expect(h.err.at(-1)).toContain('--original is only used with --offline');
+      for (const bad of ['Anna', 'did:bkey:', 'did:bkey:z6 Mk']) {
+        expect(await h.run('verify', '--offline', '--signer', bad), bad).toBe(1);
+        expect(h.err.at(-1)).toContain('--signer takes a DID');
+      }
       expect(await h.run('verify')).toBe(1);
       expect(await h.run('verify', '--file', pdfPath)).toBe(1);
       expect(h.err.at(-1)).toContain('--offline');

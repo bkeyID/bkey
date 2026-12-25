@@ -82,12 +82,13 @@ function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[]
 function boundTo(result: VerifyResult): string {
   if (result.status !== 'valid') return '';
   if (result.expectedSigners) return ', signed by the DIDs you named';
-  if (!result.signers.some((s) => s.keyBinding !== null)) return '';
+  if (!result.signers.some((s) => s.keyBinding !== null)) return " by BKey's records";
   return result.signers.every((s) => s.keyBinding !== null) ? ' for these keys' : " for these keys and BKey's records";
 }
 
 const NOT_CONFIRMED = {
   keys: 'Not confirmed: that BKey issued this file, or who holds each key. Compare each DID with one the signer gave you, or pass --signer.',
+  records: "No signer here holds a key: BKey's signed records, not a signature of the signer's own, say who signed. They were checked with the BKey keys supplied (with --online, fetched from the BKey API named) and rest on BKey's word. Not confirmed: that BKey issued this file.",
   named: 'Every signer is one you named, and each DID you named signed. Not confirmed: that BKey issued this file, or who holds each DID; that rests on where you got the DID.',
 } as const;
 
@@ -106,7 +107,10 @@ export function formatResult(result: VerifyResult, name = 'This PDF'): string[] 
   }
   // Under the answer itself, so "VALID" is never read as more than was checked.
   if (result.expectedSigners && result.status === 'valid') lines.push(`  ${NOT_CONFIRMED.named}`);
-  else if (boundTo(result) !== '') lines.push(`  ${NOT_CONFIRMED.keys}`);
+  else if (result.status === 'valid') {
+    if (result.signers.some((s) => s.keyBinding !== null)) lines.push(`  ${NOT_CONFIRMED.keys}`);
+    if (result.signers.some((s) => s.keyBinding === null)) lines.push(`  ${NOT_CONFIRMED.records}`);
+  }
   if (result.proof) {
     lines.push(
       '',

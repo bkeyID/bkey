@@ -10,7 +10,7 @@ import {
   DocSigningTimeoutError,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, verifyPdf } from '@bkey/doc-verify';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, isDid, jsonLine, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -483,6 +483,10 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     .option('--json', 'Machine-readable output on stdout')
     .action(
       run(async (id: string | undefined, opts: VerifyOpts) => {
+        // A flag that does not go with the rest is said first, whatever else is wrong.
+        if (opts.original && !opts.offline) throw new Error('--original is only used with --offline');
+        if (opts.signer && !opts.offline) throw new Error('--signer is only used with --offline');
+        if (opts.signer?.some((did) => !isDid(did))) throw new Error('--signer takes a DID, such as did:bkey:z6Mk...');
         if (opts.offline) {
           if (!opts.file) throw new Error('--offline needs --file <pdf>: the signed PDF to check');
           if (id !== undefined && !isUuid(id)) throw new Error(`"${id}" is not a request id`);
@@ -517,8 +521,6 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           if (code !== 0) exit(code);
           return;
         }
-        if (opts.original) throw new Error('--original is only used with --offline');
-        if (opts.signer) throw new Error('--signer is only used with --offline');
         if (id === undefined) {
           throw new Error(
             opts.file

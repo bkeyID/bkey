@@ -7,7 +7,7 @@ import { DEFAULT_MAX_PDF_BYTES } from './extract.js';
 import { exitCodeFor, formatResult, jsonLine, printable } from './format.js';
 import { BKEY_API_URL, didDocumentUrl, fetchBkeyServerKeys, httpsDidResolver } from './network.js';
 import type { VerifyOptions, VerifyResult } from './types.js';
-import { failed, verifyPdf } from './verify.js';
+import { echoExpected, failed, isDid, verifyPdf } from './verify.js';
 
 export const USAGE = `Usage: bkey-doc-verify <signed.pdf> [options]
 
@@ -99,7 +99,7 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
     io.err(USAGE);
     return 64;
   }
-  if (values.signer?.some((did) => !/^did:[a-z0-9]+:\S+$/.test(did))) {
+  if (values.signer?.some((did) => !isDid(did))) {
     io.err('--signer takes a DID, such as did:bkey:z6Mk...');
     io.err(USAGE);
     return 64;
@@ -150,7 +150,7 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
 
   const result: VerifyResult =
     pdf === 'too_large'
-      ? failed('unverifiable', 'pdf_too_large', `The file is over ${DEFAULT_MAX_PDF_BYTES} bytes and was not read.`)
+      ? echoExpected(failed('unverifiable', 'pdf_too_large', `The file is over ${DEFAULT_MAX_PDF_BYTES} bytes and was not read.`), options)
       : await verifyPdf(pdf, options);
   if (keysFailure !== undefined) {
     result.notChecked.unshift({ code: 'server_keys_fetch_failed', text: keysFailure });

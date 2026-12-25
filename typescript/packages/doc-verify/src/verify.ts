@@ -538,6 +538,20 @@ async function checkSigner(
   return { ...base, status: 'valid', keyBinding: bound.how, fields: checked.fields };
 }
 
+/** The reasons `bindKey` gives: the signature verified, and whose key it is could not be told. */
+const KEY_NOT_TIED = ['did_resolution_required', 'did_resolution_failed', 'did_not_found', 'key_not_listed'] satisfies ReasonCode[];
+
+/** What `--signer` takes: a DID, with no space in it. */
+export const isDid = (value: string): boolean => /^did:[a-z0-9]+:\S+$/.test(value);
+
+/** Every result says which DIDs were expected, when any were: also one that failed before a signer was read. */
+export function echoExpected(result: VerifyResult, options: Pick<VerifyOptions, 'expectedSigners'>): VerifyResult {
+  if (Array.isArray(options.expectedSigners) && result.expectedSigners === undefined) {
+    result.expectedSigners = [...new Set(options.expectedSigners.filter((did): did is string => typeof did === 'string'))];
+  }
+  return result;
+}
+
 /**
  * Hold the signers to the DIDs the caller expects (`expectedSigners`). The
  * signers and groups are settled first and are not changed by this: a group
@@ -555,9 +569,14 @@ function holdToExpected(
     s.status === 'valid' &&
     (s.groupId === undefined || groups.some((g) => g.groupId === s.groupId && g.signed.includes(s.signerId)));
   const absent = expected.filter((did) => !signers.some((s) => s.signerDid === did && counted(s)));
-  // Named by an entry that did not check or was not counted: not shown to
-  // have signed, and not shown to be missing either.
-  const named = absent.every((did) => signers.some((s) => s.signerDid === did));
+  // "Cannot tell" only for an entry whose signature verified: one the group
+  // did not count, or one whose key could not be tied to the DID from the
+  // file. The DID an entry names is not signed until then: an entry that
+  // fails, or holds no key to check with, shows nothing, and the DID is
+  // missing.
+  const open = (s: SignerResult) =>
+    s.status === 'valid' || (s.reason !== undefined && (KEY_NOT_TIED as readonly string[]).includes(s.reason));
+  const named = absent.every((did) => signers.some((s) => s.signerDid === did && open(s)));
   const missing =
     absent.length === 0
       ? undefined
@@ -565,7 +584,7 @@ function holdToExpected(
           named ? 'unverifiable' : 'invalid',
           'expected_signer_missing',
           named
-            ? `No signature that counts here is by ${absent.map(shown).join(', ')}: the signer with that DID did not check, or was not counted in their signer group.`
+            ? `No signature that counts here is by ${absent.map(shown).join(', ')}: a key signed under that DID, but the key could not be tied to the DID from the file, or the signer was not counted in their signer group.`
             : `No signer in this file is ${absent.map(shown).join(', ')}, which you expected to have signed.`,
         );
   const held = signers.map((s) =>
@@ -606,6 +625,10 @@ export function failed(status: Status, reason: ReasonCode, detail: string): Veri
  * `verifyPdf` is the usual way in. Never throws for anything in the proof.
  */
 export async function verifyProof(proof: unknown, options: VerifyOptions = {}): Promise<VerifyResult> {
+  return echoExpected(await checkProof(proof, options), options);
+}
+
+async function checkProof(proof: unknown, options: VerifyOptions): Promise<VerifyResult> {
   const p = record(proof);
   if (!p || p.type !== 'BKeySignProof') {
     return failed('invalid', 'proof_malformed', 'The attached file is not a BKey signing proof.');
@@ -849,13 +872,16 @@ export async function verifyPdf(
   options: VerifyOptions = {},
 ): Promise<VerifyResult> {
   const extracted = await extractProof(pdf, options);
-  if (!extracted.ok) return failed(extracted.status, extracted.reason, extracted.detail);
+  if (!extracted.ok) return echoExpected(failed(extracted.status, extracted.reason, extracted.detail), options);
   try {
     return await verifyProof(extracted.proof, options);
   } catch {
     // Not reachable by any proof known to the tests. A failure of this
     // code is not a finding about the proof: nothing was checked, and the
     // caller is not thrown at.
-    return failed('unverifiable', 'internal_error', 'This package failed while checking the proof. That says nothing about the proof.');
+    return echoExpected(
+      failed('unverifiable', 'internal_error', 'This package failed while checking the proof. That says nothing about the proof.'),
+      options,
+    );
   }
 }

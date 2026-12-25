@@ -110,7 +110,9 @@ proof and every signer's request name.
   it (`did:bkey:<their key>`) and write a whole proof under that DID. Checked
   with the changed PDF as the original, that file is `valid`: every check
   above passes, because a key did sign it. Nothing here tells that file from
-  one BKey issued. The text output says so under `VALID`, and
+  one BKey issued. The text output never prints a bare `VALID`: it reads
+  `VALID for these keys`, `VALID by BKey's records` when no signer holds a
+  key, or both, with a line under it saying what that rests on; and
   `result.notChecked` has `issued_by_bkey`. To close it, do one of:
   - Get each signer's DID from the signer, by some way other than this file,
     and pass it: `--signer <did>` (once for each), or `expectedSigners` in
@@ -145,8 +147,15 @@ const result = await verifyPdf(pdf, {
 });
 ```
 
-- Every DID named must have a signature that checks. One no signer has makes
-  the result `invalid` (`expected_signer_missing`).
+- Every DID named must have a signature that checks. One with none makes the
+  result `invalid` (`expected_signer_missing`). An entry that merely names
+  the DID changes nothing: the DID in an entry is not signed until its
+  signature checks. The result is `unverifiable` instead only when a key did
+  sign under that DID and the file cannot say whether the key is the DID's
+  (a replaced key, with no `resolveDid`), or the signer's group did not count
+  them.
+- Every result says which DIDs were expected (`result.expectedSigners`), also
+  one that failed before any signer was read.
 - A signer whose DID is not named is `unverifiable` (`signer_not_expected`),
   and so is the result. A signer with no DID (an email link, or a link from
   the sender) can never be named, so a file with one is not `valid` under

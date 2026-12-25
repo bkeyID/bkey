@@ -39,7 +39,7 @@ export type {
   VerifyOptions,
   VerifyResult,
 } from './types.js';
-export { identityStatement, verifyPdf, verifyProof } from './verify.js';
+export { identityStatement, isDid, verifyPdf, verifyProof } from './verify.js';
 export {
   EMBEDDED_ATTESTATION_TYP,
   GUEST_ATTESTATION_TYP,
