@@ -32,12 +32,19 @@ export interface BulkCsv {
   lines: number[];
 }
 
-/** RFC 4180 records with the line each starts on. A quoted cell may hold commas, quotes ("") and line breaks. */
+/**
+ * RFC 4180 records with the line each starts on. A quoted cell may hold
+ * commas, quotes ("") and line breaks. After its closing quote only a comma,
+ * a line break or the end of the file may follow: text there is refused, not
+ * joined to the cell, so `"ada@b.co"x` is never read as `ada@b.cox`.
+ */
 export function parseCsvRecords(text: string): { line: number; cells: string[] }[] {
   const records: { line: number; cells: string[] }[] = [];
   let cells: string[] = [];
   let cell = '';
   let quoted = false;
+  // The cell's closing quote was just read: only a separator may follow.
+  let closed = false;
   let line = 1;
   let start = 1;
   const end = () => {
@@ -46,6 +53,7 @@ export function parseCsvRecords(text: string): { line: number; cells: string[] }
     if (cells.some((c) => c.trim() !== '')) records.push({ line: start, cells });
     cells = [];
     cell = '';
+    closed = false;
   };
   const src = text.replace(/^﻿/, '');
   for (let i = 0; i < src.length; i++) {
@@ -54,15 +62,20 @@ export function parseCsvRecords(text: string): { line: number; cells: string[] }
       if (ch === '"' && src[i + 1] === '"') {
         cell += '"';
         i++;
-      } else if (ch === '"') quoted = false;
-      else {
+      } else if (ch === '"') {
+        quoted = false;
+        closed = true;
+      } else {
         if (ch === '\n') line++;
         cell += ch;
       }
+    } else if (closed && ch !== ',' && ch !== '\n' && ch !== '\r') {
+      throw new Error(`line ${line}: text after a closing quote`);
     } else if (ch === '"' && cell === '') quoted = true;
     else if (ch === ',') {
       cells.push(cell);
       cell = '';
+      closed = false;
     } else if (ch === '\n' || ch === '\r') {
       if (ch === '\r' && src[i + 1] === '\n') i++;
       end();

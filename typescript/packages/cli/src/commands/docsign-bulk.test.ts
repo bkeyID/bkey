@@ -96,6 +96,17 @@ describe('parseCsvRecords', () => {
     ]);
     expect(() => parseCsvRecords('email\n"ada@example.com')).toThrow('line 2: a quoted value is never closed');
   });
+
+  it('refuses text after a closing quote instead of joining it to the cell', () => {
+    expect(() => parseCsvRecords('email,name\n"ada@b.co"x,Ada')).toThrow('line 2: text after a closing quote');
+    expect(() => parseCsvRecords('email,name\n"ada@b.co" ,Ada')).toThrow('line 2: text after a closing quote');
+    expect(() => parseCsvRecords('name\n"Ben\nBuilder"x')).toThrow('line 3: text after a closing quote');
+    expect(parseCsvRecords('a,b\n"x",""\r\n"y","z"')).toEqual([
+      { line: 1, cells: ['a', 'b'] },
+      { line: 2, cells: ['x', ''] },
+      { line: 3, cells: ['y', 'z'] },
+    ]);
+  });
 });
 
 describe('parseBulkCsv', () => {
