@@ -8,9 +8,10 @@ import {
   DocSigningError,
   DocSigningIncompleteError,
   DocSigningTimeoutError,
+  MAX_DEFAULT_PLACEMENTS,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, isDid, jsonLine, verifyPdf } from '@bkey/doc-verify';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, isDid, jsonLine, printable, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -26,15 +27,21 @@ import {
   formatAuditEvent,
   formatEnvelope,
   formatEnvelopeRow,
+  formatRemind,
   formatVerification,
   isPdf,
   isUuid,
   matchFingerprint,
+  parseGroups,
   parseSigner,
   publicApiUrl,
+  repeatedSigner,
   safePdfName,
   sha256Hex,
+  writeFileAtomic,
 } from '../lib/docsign.js';
+import { addBulkCommands } from './docsign-bulk.js';
+import { addTemplateCommands } from './docsign-templates.js';
 
 /**
  * `bkey docsign` — send a PDF for signature and follow it.
@@ -94,7 +101,7 @@ const defaultDeps: DocsignDeps = {
   exit: (code) => process.exit(code),
 };
 
-interface CommonOpts extends RequireConfigOptions {
+export interface CommonOpts extends RequireConfigOptions {
   json?: boolean;
 }
 
@@ -191,7 +198,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     return deps.exit(code);
   };
 
-  const printJson = (value: unknown): void => out(JSON.stringify(value, null, 2));
+  // Names, reasons and titles come from the server and from other people: a
+  // control character in one is written as its \uXXXX escape, never raw.
+  const printJson = (value: unknown): void => out(jsonLine(value, 2));
 
   /** Report a failure and exit 1. With --json the error goes to stdout as JSON. */
   const fail = (error: unknown, opts: CommonOpts): never => {
@@ -203,6 +212,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           code: api?.code ?? 'error',
           ...(api?.reason ? { reason: api.reason } : {}),
           ...(api?.status ? { status: api.status } : {}),
+          ...(api?.problems ? { problems: api.problems } : {}),
           message: e.message,
         },
       });
@@ -240,7 +250,13 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       )
       .option(
         '--signer <email-or-did>',
-        'A signer: an email address or a DID, optionally "Name <address>". Repeatable.',
+        'A signer: an email address or a DID, optionally "Name <address>". Repeatable (at most 20 signers in the whole request).',
+        (value: string, all: string[]) => [...all, value],
+        [] as string[],
+      )
+      .option(
+        '--group <name:threshold:signers>',
+        'A signer group, any <threshold> of whose members must sign: "Board:2:ada@example.com,ben@example.com,cy@example.com". Members are written as for --signer, separated by commas; put a name that holds a comma in double quotes. Repeatable (at most 5 groups of 2 to 20 members, and 20 signers in the whole request); a person is listed once. With --sequential, groups come after the --signer signers, each group one step.',
         (value: string, all: string[]) => [...all, value],
         [] as string[],
       )
@@ -259,6 +275,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       file: string,
       opts: CommonOpts & {
         signer: string[];
+        group: string[];
         title?: string;
         message?: string;
         expiresInDays?: number;
@@ -268,10 +285,30 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         timeout?: number;
       },
     ) => {
-      if (opts.signer.length === 0) throw new Error('At least one --signer is required');
-      const signers = opts.signer.map(parseSigner).map((s, i) =>
-        opts.sequential ? { ...s, stepOrder: i + 1 } : s,
-      );
+      if (opts.signer.length === 0 && opts.group.length === 0) {
+        throw new Error('At least one --signer or --group is required');
+      }
+      const { groups, members } = parseGroups(opts.group);
+      const alone = opts.signer.map((value) => parseSigner(value));
+      // With a group the steps are left to the SDK, which gives a group one
+      // step whatever its size; without one they are the order given.
+      const signers =
+        groups.length > 0
+          ? [...alone, ...members]
+          : alone.map((s, i) => (opts.sequential ? { ...s, stepOrder: i + 1 } : s));
+      // The CLI gives no way to say where each signature goes, and the
+      // default boxes on the last page hold this many.
+      if (signers.length > MAX_DEFAULT_PLACEMENTS) {
+        throw new Error(
+          `A request sent from the CLI has at most ${MAX_DEFAULT_PLACEMENTS} signers in all, group members included; got ${signers.length}`,
+        );
+      }
+      const twice = groups.length > 0 ? repeatedSigner(signers) : null;
+      if (twice) {
+        throw new Error(
+          `${twice} is listed more than once: a person signs once, and cannot be in two groups or in a group and outside it`,
+        );
+      }
       const path = resolve(file);
       if (!existsSync(path)) throw new Error(`No such file: ${file}`);
       const bytes = readFileSync(path);
@@ -286,6 +323,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           description: opts.message,
           signingOrder: opts.sequential ? 'sequential' : undefined,
           signers,
+          ...(groups.length > 0 ? { groups } : {}),
           expiresInDays: opts.expiresInDays,
         },
         { idempotencyKey: opts.idempotencyKey },
@@ -335,7 +373,11 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         } else if (e instanceof DocSigningTimeoutError) {
           printErr(`Still waiting on signers. The request stays open: bkey docsign status ${envelope.id}`);
         } else if (e instanceof DocSigningIncompleteError) {
-          printErr(`The request ended as ${e.envelope.status} before everyone signed.`);
+          printErr(
+            e.reason === 'group_threshold_unreachable'
+              ? `${printable(e.message)}. It stays open until it is voided or expires: bkey docsign status ${envelope.id}`
+              : `The request ended as ${e.envelope.status} before everyone signed.`,
+          );
         } else {
           printErr(`Failed while waiting: ${e.message}${apiErr ? hint(apiErr) : ''}`);
           printErr(`The request was sent and stays open: bkey docsign status ${envelope.id}`);
@@ -399,6 +441,27 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     }),
   );
 
+  // ── remind ─────────────────────────────────────────────────────────
+
+  withCommon(
+    command
+      .command('remind <id>')
+      .description(
+        'Email a reminder to the signers who have not answered. Only for a request you sent that is still out for signature; the server limits how often a signer is reminded.',
+      )
+      .option('--signer-id <id>', 'Remind this signer only (an id from `status --json`)'),
+  ).action(
+    run(async (id: string, opts: CommonOpts & { signerId?: string }) => {
+      const api = deps.api(principal(opts));
+      const result = await api.remind(id, { signerId: opts.signerId });
+      if (opts.json) return printJson(result);
+      // Only to print names instead of ids: the reminders are already sent,
+      // so a failure to read the request is not a failure of this command.
+      const envelope = await api.get(id).catch(() => undefined);
+      for (const line of formatRemind(result, envelope)) out(line);
+    }),
+  );
+
   // ── audit ──────────────────────────────────────────────────────────
 
   withCommon(
@@ -456,6 +519,44 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       if (opts.json) return printJson(result);
       out(`Wrote ${target} (${bytes.length} bytes, sha256 ${result.sha256})`);
       out('This is the document as uploaded, without the signature stamps.');
+    }),
+  );
+
+  // ── certificate ────────────────────────────────────────────────────
+
+  withCommon(
+    command
+      .command('certificate <id>')
+      .description(
+        'Save the Certificate of Completion of a completed request: a PDF saying how it was signed. It is not the signed document.',
+      )
+      .option('-o, --output <file>', 'Where to write it (default: certificate-of-completion-<id>.pdf)')
+      .option('--force', 'Overwrite an existing file'),
+  ).action(
+    run(async (id: string, opts: CommonOpts & { output?: string; force?: boolean }) => {
+      // Before the request: the server draws and seals a PDF for each one.
+      const exists = (path: string) => new Error(`${path} already exists (use --force to overwrite)`);
+      if (opts.output && existsSync(resolve(opts.output)) && !opts.force) throw exists(resolve(opts.output));
+      const certificate = await deps.api(principal(opts)).getCertificate(id);
+      // Without -o the name comes from the server, so it is reduced to a
+      // plain `<name>.pdf` in the current directory, as `download` does.
+      const target = resolve(opts.output ?? safePdfName(certificate.filename, id));
+      try {
+        writeFileAtomic(target, certificate.bytes, Boolean(opts.force));
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw exists(target);
+        throw error;
+      }
+      const result = {
+        id,
+        path: target,
+        bytes: certificate.bytes.length,
+        sha256: sha256Hex(certificate.bytes),
+        contentType: certificate.contentType,
+      };
+      if (opts.json) return printJson(result);
+      out(`Wrote ${target} (${result.bytes} bytes, sha256 ${result.sha256})`);
+      out('This is the Certificate of Completion: how the document was signed. It is not the signed document.');
     }),
   );
 
@@ -584,6 +685,10 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         if (!ok) exit(1);
       }),
     );
+
+  const kit = { deps, run, printJson, withCommon, principal, positiveInt };
+  addTemplateCommands(command, kit);
+  addBulkCommands(command, kit);
 
   return command;
 }
