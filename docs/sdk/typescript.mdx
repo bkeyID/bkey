@@ -146,7 +146,7 @@ const done = await bkey.docSigning.waitForCompletion(envelope.id);
 const { verified } = await bkey.docSigning.verify(done.id); // public, no credentials
 ```
 
-`bkey.docSigning` also has `uploadDocument`, `createEnvelope`, `send`, `get`, `list`, `void`, `auditTrail` and `downloadUrl`. See the [document signing guide](/guides/document-signing) for the lifecycle, errors, limits and verification.
+`bkey.docSigning` also has `uploadDocument`, `createEnvelope`, `send`, `get`, `list`, `void`, `remind`, `auditTrail`, `downloadUrl` and `getCertificate`, and for templates `createTemplate`, `listTemplates`, `getTemplate`, `updateTemplate`, `archiveTemplate`, `unarchiveTemplate`, `deleteTemplate` and `useTemplate`, and for sending a template to a list `bulkSend`, `listBulkSends`, `getBulkSend` and `cancelBulkSend`. See the [document signing guide](/guides/document-signing) for the lifecycle, errors, limits and verification.
 
 ## x402 payments
 

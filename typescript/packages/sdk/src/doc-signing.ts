@@ -3,24 +3,43 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AuditEvent,
+  CertificateDownload,
+  CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
+  CreateTemplateInput,
   DocSigningCallOptions,
   DocSigningDocument,
   DocSigningPage,
   DocSigningWriteOptions,
   DocumentDownload,
+  EmbeddedLink,
   Envelope,
   ListEnvelopesParams,
+  ListTemplatesParams,
   Placement,
+  RemindResult,
   SendForSignatureInput,
   SendForSignatureResult,
   SignerInput,
   SignerShorthand,
   SigningOrder,
+  Template,
+  TemplateArchiveResult,
+  TemplateDeleteResult,
+  BulkSend,
+  BulkSendCreated,
+  BulkSendDetail,
+  BulkSendInput,
+  BulkSendRowProblem,
+  GetBulkSendParams,
+  TemplateSummary,
+  UpdateTemplateInput,
   UploadDocumentInput,
+  UseTemplateInput,
   VerificationResult,
   WaitForCompletionOptions,
 } from './doc-signing-types.js';
+import { BULK_SEND_LIMITS } from './doc-signing-types.js';
 
 // ─── Errors ──────────────────────────────────────────────────────────
 
@@ -68,13 +87,50 @@ export type DocSigningErrorReason =
   | 'invalid_idempotency_key'
   | 'invalid_response'
   | 'placements_required'
+  // Signer groups: sent by the API as `error.reason` when creating an envelope.
+  | 'quorum_disabled'
+  | 'quorum_too_many_groups'
+  | 'quorum_duplicate_group'
+  | 'quorum_unknown_group'
+  | 'quorum_member_not_signer'
+  | 'quorum_group_size'
+  | 'quorum_threshold'
+  | 'quorum_group_step'
+  /** `waitForCompletion`: a signer group can no longer reach its threshold. */
+  | 'group_threshold_unreachable'
+  // Embedded signing: sent by the API as `error.reason`.
+  | 'embedded_signing_disabled'
+  | 'oauth_client_required'
+  | 'signer_not_found'
+  | 'envelope_not_active'
+  | 'embedded_signing_not_allowed'
+  | 'signer_not_waiting'
+  | 'signer_has_account'
+  | 'signer_not_embeddable'
+  | 'return_url_invalid'
+  | 'return_url_not_allowed'
+  // Templates. The last four are sent by the API as `error.reason`.
+  | 'template_not_found'
+  | 'template_archived'
+  | 'template_limit'
+  | 'template_step_gap'
+  | 'template_already_imported'
+  // Bulk send. The last two are sent by the API as `error.reason`.
+  | 'bulk_send_disabled'
+  | 'bulk_send_not_found'
+  | 'bulk_send_rows_invalid'
+  | 'bulk_send_daily_cap'
   | (string & {});
 
 const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] = [
   ['envelope not found', 'envelope_not_found'],
+  ['template not found', 'template_not_found'],
+  ['bulk send not found', 'bulk_send_not_found'],
+  ['bulk send is disabled', 'bulk_send_disabled'],
   // Before 'document not found': the public verify route's 404.
   ['completed document not found', 'not_completed'],
   ['document not found', 'document_not_found'],
+  ['envelope is not completed', 'not_completed'],
   ['not authorized', 'not_authorized'],
   ['only pdf files', 'not_pdf'],
   ['exceeds maximum size', 'file_too_large'],
@@ -99,6 +155,7 @@ const CODE_BY_STATUS: Record<number, DocSigningErrorCode> = {
   403: 'permission_denied',
   404: 'not_found',
   409: 'already_exists',
+  412: 'failed_precondition',
   413: 'invalid_argument',
   429: 'resource_exhausted',
   503: 'unavailable',
@@ -124,11 +181,19 @@ export class DocSigningError extends Error {
   readonly reason: DocSigningErrorReason | undefined;
   /** Seconds the server asked the caller to wait (HTTP 429), when it said. */
   readonly retryAfterSeconds: number | undefined;
+  /** With the reason `bulk_send_rows_invalid`: the rows that cannot be sent, and why. */
+  readonly problems: BulkSendRowProblem[] | undefined;
 
   constructor(
     code: DocSigningErrorCode,
     message: string,
-    opts: { status?: number; reason?: string; retryAfterSeconds?: number; cause?: unknown } = {},
+    opts: {
+      status?: number;
+      reason?: string;
+      retryAfterSeconds?: number;
+      cause?: unknown;
+      problems?: BulkSendRowProblem[];
+    } = {},
   ) {
     super(message, opts.cause === undefined ? undefined : { cause: opts.cause });
     this.name = 'DocSigningError';
@@ -136,10 +201,13 @@ export class DocSigningError extends Error {
     this.status = opts.status ?? 0;
     this.reason = opts.reason;
     this.retryAfterSeconds = opts.retryAfterSeconds;
+    this.problems = opts.problems;
   }
 
   /** True when the same call may succeed if simply repeated later. */
   get retryable(): boolean {
+    // Switched off for the deployment, and capped for 24 hours: not soon.
+    if (this.reason === 'bulk_send_disabled' || this.reason === 'bulk_send_daily_cap') return false;
     return (
       this.code === 'network' ||
       this.code === 'timeout' ||
@@ -162,14 +230,27 @@ export class DocSigningTimeoutError extends DocSigningError {
   }
 }
 
-/** The envelope ended without being completed: voided, expired or failed. */
+/**
+ * The envelope will not be completed: it was voided, expired or failed, or a
+ * signer group can no longer reach its threshold (`reason`
+ * `group_threshold_unreachable`; the envelope then stays `active` until its
+ * owner voids it or it expires).
+ */
 export class DocSigningIncompleteError extends DocSigningError {
   readonly envelope: Envelope;
 
   constructor(envelope: Envelope) {
-    super('failed_precondition', `Envelope ${envelope.id} ended as ${envelope.status}`, {
-      reason: `envelope_${envelope.status}`,
-    });
+    const failedGroup =
+      envelope.status === 'active'
+        ? envelope.groups?.find((group) => group.status === 'failed')
+        : undefined;
+    super(
+      'failed_precondition',
+      failedGroup
+        ? `Envelope ${envelope.id} cannot be completed: the signer group "${failedGroup.name}" can no longer reach its threshold`
+        : `Envelope ${envelope.id} ended as ${envelope.status}`,
+      { reason: failedGroup ? 'group_threshold_unreachable' : `envelope_${envelope.status}` },
+    );
     this.name = 'DocSigningIncompleteError';
     this.envelope = envelope;
   }
@@ -207,7 +288,19 @@ export function docSigningErrorFromResponse(
     status,
     reason,
     retryAfterSeconds: Number.isFinite(retryAfter) && retryAfter >= 0 ? retryAfter : undefined,
+    problems: rowProblems((body as { problems?: unknown } | null)?.problems),
   });
+}
+
+/** The per-row problems beside a refused bulk send; anything malformed is left out. */
+function rowProblems(raw: unknown): BulkSendRowProblem[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  return raw
+    .filter(
+      (p): p is BulkSendRowProblem =>
+        !!p && typeof p === 'object' && Number.isInteger(p.rowIndex) && typeof p.reason === 'string',
+    )
+    .map((p) => ({ rowIndex: p.rowIndex, role: typeof p.role === 'string' ? p.role : null, reason: p.reason }));
 }
 
 /**
@@ -251,6 +344,24 @@ const IDEMPOTENCY_KEY = /^[\x20-\x7e]{1,128}$/;
 /** Room left for the `:upload` / `:create` / `:send` suffixes of `sendForSignature`. */
 const MAX_COMPOSITE_KEY_LENGTH = 120;
 
+/**
+ * Check an idempotency key that several requests will each derive their own
+ * key from, by adding a suffix of up to 8 characters (`:upload`, `:create`).
+ * Throws before anything is sent: a key that only the second request refuses
+ * would leave the first one done. `label` names the key in the message.
+ */
+export function assertCompositeIdempotencyKey(key: string | undefined, label: string): void {
+  // '' is checked too: it would otherwise become ':upload', a valid key
+  // shared by every call that also passed ''.
+  if (key !== undefined && (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)) {
+    throw new DocSigningError(
+      'invalid_argument',
+      `${label} must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
+      { reason: 'invalid_idempotency_key' },
+    );
+  }
+}
+
 /** How many default boxes fit on a page without touching: 2 columns of 10. */
 export const MAX_DEFAULT_PLACEMENTS = 20;
 
@@ -287,14 +398,27 @@ function hasPlacements(signer: SignerShorthand): boolean {
 
 /**
  * In a sequential envelope, a signer given without a `stepOrder` signs in list
- * order (index + 1). Left out, the server gives every such signer step 1, and
- * they would all be asked at once.
+ * order. Left out, the server gives every such signer step 1, and they would
+ * all be asked at once.
+ *
+ * The members of a signer group are asked together and must share one step:
+ * a member without a `stepOrder` gets the step of the group's first member.
+ *
+ * Steps are counted by turn, not by position in the list: a signer in no
+ * group is one turn, and a group is one turn however many members it has,
+ * taken where its first member stands. So the steps given here run 1, 2, 3
+ * with none left empty. The server moves from a finished step to the next
+ * number and asks whoever holds it: a number nobody holds would leave the
+ * envelope waiting until it expires. With no group this is the position in
+ * the list, as it always was.
  */
 function normalizeSigners(
   signers: SignerShorthand[],
   pageCount: number,
   signingOrder?: SigningOrder,
 ): SignerInput[] {
+  const groupStep = new Map<string, number>();
+  let turns = 0;
   return signers.map((signer, index) => {
     const base =
       typeof signer === 'string'
@@ -306,10 +430,14 @@ function normalizeSigners(
       'placements' in base && base.placements && base.placements.length > 0
         ? base.placements
         : [defaultPlacement(index, pageCount)];
+    const group = 'group' in base ? base.group : undefined;
+    const known = group !== undefined ? groupStep.get(group) : undefined;
+    // A later member of a group already seen takes no turn of their own.
+    if (known === undefined) turns += 1;
+    const step = base.stepOrder ?? known ?? turns;
+    if (group !== undefined && known === undefined) groupStep.set(group, step);
     const ordered =
-      signingOrder === 'sequential' && base.stepOrder === undefined
-        ? { stepOrder: index + 1 }
-        : {};
+      signingOrder === 'sequential' && base.stepOrder === undefined ? { stepOrder: step } : {};
     return { ...base, ...ordered, placements };
   });
 }
@@ -490,6 +618,32 @@ export class DocSigningClient {
   }
 
   /**
+   * Ask the signers who have not answered again, by email. Only the envelope's
+   * owner may, and only while it is out for signature (`active`); the token
+   * needs `docsign:send`. Pass `signerId` to remind one signer, or nothing to
+   * remind everyone who is waiting.
+   * `POST /v1/doc-signing/envelopes/:id/remind`
+   *
+   * Resolves whenever the envelope could be reminded at all, also when nobody
+   * was: `reminded` is the count and `signers` says why for each one (see
+   * `RemindSignerResult`). The server limits reminders per signer and per
+   * envelope; those show up as results, not as errors.
+   */
+  async remind(
+    id: string,
+    opts: DocSigningWriteOptions & { signerId?: string } = {},
+  ): Promise<RemindResult> {
+    return (await this.request('POST', `/envelopes/${encodeURIComponent(id)}/remind`, {
+      // The route's body is optional: none reminds every waiting signer.
+      body: opts.signerId === undefined ? undefined : { signerId: opts.signerId },
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as RemindResult;
+  }
+
+  /**
    * Every recorded event, newest first, as the API returns them. (The CLI's
    * `bkey docsign audit` reverses this and prints oldest first.)
    * `GET /v1/doc-signing/envelopes/:id/audit`
@@ -515,6 +669,43 @@ export class DocSigningClient {
   }
 
   /**
+   * The Certificate of Completion: a separate PDF saying how a completed
+   * envelope was signed. It is made when asked for and is not the signed
+   * document. The token needs `docsign:read`.
+   * `GET /v1/doc-signing/envelopes/:id/certificate`
+   *
+   * The owner and every recipient with an account may read it, and it differs by
+   * reader: the owner's copy has every recipient's address and the IP address
+   * and device each signer answered from; a recipient's copy has their own
+   * address, other people's masked, and no IP address or device.
+   *
+   * Rejects with `failed_precondition` (`not_completed`) until the envelope is
+   * completed, `permission_denied` for anyone else, and `unavailable`
+   * (retryable) when the server could not seal it. Limited to 20 a minute.
+   */
+  async getCertificate(id: string, opts: DocSigningCallOptions = {}): Promise<CertificateDownload> {
+    const path = `/envelopes/${encodeURIComponent(id)}/certificate`;
+    const res = (await this.request('GET', path, { auth: true, binary: true, ...opts })) as {
+      bytes: Uint8Array;
+      contentType: string | null;
+      disposition: string | null;
+    };
+    // A 2xx that is not a PDF (a proxy's page) is a failure, not a file to save.
+    if (Buffer.from(res.bytes.subarray(0, 5)).toString('latin1') !== '%PDF-') {
+      throw new DocSigningError('internal', `GET ${path} answered without a PDF`, {
+        status: 200,
+        reason: 'invalid_response',
+      });
+    }
+    const named = /filename="([^"]+)"/.exec(res.disposition ?? '')?.[1];
+    return {
+      bytes: res.bytes,
+      filename: named ?? `certificate-of-completion-${id}.pdf`,
+      contentType: res.contentType?.split(';')[0]!.trim() || 'application/pdf',
+    };
+  }
+
+  /**
    * Check a completed envelope's signatures. Public: sends no credentials, so
    * anyone holding the id can run it. Rejects with `not_found` while the
    * envelope is not completed. `GET /v1/doc-signing/verify/:id`
@@ -524,6 +715,286 @@ export class DocSigningClient {
       auth: false,
       ...opts,
     })) as VerificationResult;
+  }
+
+  // ── Templates ──────────────────────────────────────────────────────
+  //
+  // A template is a saved document with named roles and the fields each role
+  // fills. `useTemplate` starts an envelope from one: the envelope is a copy,
+  // and editing or deleting the template later changes nothing in it.
+  //
+  // Another account's template answers `not_found`, as a missing one does.
+
+  /**
+   * Save a template for an uploaded document. Every role and field is checked
+   * as the envelope it would make. `POST /v1/doc-signing/templates`
+   */
+  async createTemplate(
+    input: CreateTemplateInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<Template> {
+    return (await this.request('POST', '/templates', {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as Template;
+  }
+
+  /**
+   * The caller's templates, newest first, without their roles and fields.
+   * `GET /v1/doc-signing/templates`
+   */
+  async listTemplates(
+    params: ListTemplatesParams = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<DocSigningPage<TemplateSummary>> {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    const res = await this.request('GET', `/templates${qs ? `?${qs}` : ''}`, {
+      auth: true,
+      ...opts,
+    });
+    // A bare array today; the object form is read too, as `list` does.
+    if (Array.isArray(res)) return { items: res as TemplateSummary[], nextCursor: null };
+    const page = (res ?? {}) as { items?: unknown; nextCursor?: unknown };
+    return {
+      items: Array.isArray(page.items) ? (page.items as TemplateSummary[]) : [],
+      nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
+    };
+  }
+
+  /** Read a template with its roles and fields. `GET /v1/doc-signing/templates/:id` */
+  async getTemplate(id: string, opts: DocSigningCallOptions = {}): Promise<Template> {
+    return (await this.request('GET', `/templates/${encodeURIComponent(id)}`, {
+      auth: true,
+      ...opts,
+    })) as Template;
+  }
+
+  /**
+   * Change a template. A member left out is not changed; `roles` and `fields`
+   * are replaced together or not at all. Envelopes already made from it are
+   * not changed. `PUT /v1/doc-signing/templates/:id`
+   */
+  async updateTemplate(
+    id: string,
+    input: UpdateTemplateInput,
+    opts: DocSigningCallOptions = {},
+  ): Promise<Template> {
+    return (await this.request('PUT', `/templates/${encodeURIComponent(id)}`, {
+      body: input,
+      auth: true,
+      ...opts,
+    })) as Template;
+  }
+
+  /**
+   * Put a template away: it is kept and listed, and cannot be used until it
+   * is unarchived (`template_archived`).
+   * `POST /v1/doc-signing/templates/:id/archive`
+   */
+  async archiveTemplate(
+    id: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<TemplateArchiveResult> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/archive`, {
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as TemplateArchiveResult;
+  }
+
+  /** Make an archived template usable again. `POST /v1/doc-signing/templates/:id/unarchive` */
+  async unarchiveTemplate(
+    id: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<TemplateArchiveResult> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/unarchive`, {
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as TemplateArchiveResult;
+  }
+
+  /**
+   * Delete a template for good. Envelopes already made from it are not
+   * changed. `DELETE /v1/doc-signing/templates/:id`
+   */
+  async deleteTemplate(
+    id: string,
+    opts: DocSigningCallOptions = {},
+  ): Promise<TemplateDeleteResult> {
+    return (await this.request('DELETE', `/templates/${encodeURIComponent(id)}`, {
+      auth: true,
+      ...opts,
+    })) as TemplateDeleteResult;
+  }
+
+  /**
+   * Start an envelope from a template: each recipient fills a role, and the
+   * role's fields become that signer's placements.
+   * `POST /v1/doc-signing/templates/:id/use`
+   *
+   * Without `activate` the result is a draft and nobody is asked; send it
+   * with `send`. With `activate: true` the envelope is sent in the same call.
+   * If sending is then refused, the call rejects and the draft stays in
+   * `list`. Find it there and `send(id)` it: calling this again makes a
+   * second draft, even with the same `idempotencyKey`, because the server
+   * replays only a successful answer.
+   */
+  async useTemplate(
+    id: string,
+    input: UseTemplateInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<Envelope> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/use`, {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as Envelope;
+  }
+
+  // ── Bulk send ──────────────────────────────────────────────────────
+
+  /**
+   * Send one template to a list of people: one envelope for each row, made
+   * and sent by the server after this returns. Read the progress with
+   * `getBulkSend`. Every row is checked first; with any problem and without
+   * `skipInvalid` nothing is queued, and the error (`reason`
+   * `bulk_send_rows_invalid`) lists the rows in `problems`.
+   * `POST /v1/doc-signing/templates/:id/bulk-sends`
+   */
+  async bulkSend(
+    templateId: string,
+    input: BulkSendInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<BulkSendCreated> {
+    const { maxRows, maxBodyBytes } = BULK_SEND_LIMITS;
+    const refuse = (message: string): never => {
+      throw new DocSigningError('invalid_argument', message, { reason: 'bulk_send_rows_invalid' });
+    };
+    if (!Array.isArray(input.rows) || input.rows.length === 0) refuse('A bulk send needs at least one row');
+    if (input.rows.length > maxRows) {
+      refuse(`A bulk send takes at most ${maxRows} rows; got ${input.rows.length}`);
+    }
+    if (new TextEncoder().encode(JSON.stringify(input)).length > maxBodyBytes) {
+      refuse(`A bulk send takes at most ${maxBodyBytes} bytes of JSON; send the list in parts`);
+    }
+    return (await this.request('POST', `/templates/${encodeURIComponent(templateId)}/bulk-sends`, {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as BulkSendCreated;
+  }
+
+  /** A template's bulk sends, newest first, without their rows. `GET /v1/doc-signing/templates/:id/bulk-sends` */
+  async listBulkSends(
+    templateId: string,
+    params: { limit?: number } = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<BulkSend[]> {
+    const qs = params.limit !== undefined ? `?limit=${params.limit}` : '';
+    const res = await this.request(
+      'GET',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends${qs}`,
+      { auth: true, ...opts },
+    );
+    // A bare array today; the object form is read too, as `list` does.
+    if (Array.isArray(res)) return res as BulkSend[];
+    const items = (res as { items?: unknown } | null)?.items;
+    if (Array.isArray(items)) return items as BulkSend[];
+    // Never an empty list for an answer that could not be read.
+    throw new DocSigningError('internal', 'The API answered a list of bulk sends in a form this SDK cannot read', {
+      status: 200,
+      reason: 'invalid_response',
+    });
+  }
+
+  /**
+   * A bulk send, its counts, and one page of its rows.
+   * `GET /v1/doc-signing/templates/:id/bulk-sends/:batchId`
+   */
+  async getBulkSend(
+    templateId: string,
+    batchId: string,
+    params: GetBulkSendParams = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<BulkSendDetail> {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.after !== undefined) query.set('after', String(params.after));
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return (await this.request(
+      'GET',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends/${encodeURIComponent(batchId)}${qs ? `?${qs}` : ''}`,
+      { auth: true, ...opts },
+    )) as BulkSendDetail;
+  }
+
+  /**
+   * Stop the rows not yet sent. An envelope already made stays as it is: void
+   * it with `void`. Asking again, or for a bulk send already done, changes
+   * nothing. `POST /v1/doc-signing/templates/:id/bulk-sends/:batchId/cancel`
+   */
+  async cancelBulkSend(
+    templateId: string,
+    batchId: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<BulkSend> {
+    return (await this.request(
+      'POST',
+      `/templates/${encodeURIComponent(templateId)}/bulk-sends/${encodeURIComponent(batchId)}/cancel`,
+      { auth: true, idempotencyKey: opts.idempotencyKey, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    )) as BulkSend;
+  }
+
+  // ── Embedded signing ───────────────────────────────────────────────
+
+  /**
+   * Make a short-lived signing link for one signer, to show the signing page
+   * from your own product instead of BKey emailing them.
+   * `POST /v1/doc-signing/envelopes/:id/signers/:signerId/embedded-link`
+   *
+   * Needs an OAuth client token holding `docsign:embed` (`DOCSIGN_EMBED_SCOPE`).
+   * The envelope must be active and the signer asked, given by email, without
+   * a BKey account, and not yet answered.
+   *
+   * **You vouch for who signs.** A signature made through this link is
+   * recorded, in the proof and everywhere it is shown, as "Identified by
+   * <you>, not by BKey": hand the link only to the person you have identified.
+   *
+   * Every call makes a new link and ends the signer's last one, so this takes
+   * no `idempotencyKey` and no answer is ever replayed. The link is the
+   * signer's whole credential: do not log or cache the result. Send the
+   * signer's browser to `url` as a top-level navigation; the page cannot be
+   * framed. The return URL proves nothing: use the `signer.signed` webhook,
+   * or read the envelope, to learn what happened.
+   */
+  async createEmbeddedLink(
+    envelopeId: string,
+    signerId: string,
+    input: CreateEmbeddedLinkInput = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<EmbeddedLink> {
+    const body: CreateEmbeddedLinkInput = {};
+    if (input.returnUrl !== undefined) body.returnUrl = input.returnUrl;
+    if (input.expiresInSeconds !== undefined) body.expiresInSeconds = input.expiresInSeconds;
+    return (await this.request(
+      'POST',
+      `/envelopes/${encodeURIComponent(envelopeId)}/signers/${encodeURIComponent(signerId)}/embedded-link`,
+      { body, auth: true, signal: opts.signal, timeoutMs: opts.timeoutMs },
+    )) as EmbeddedLink;
   }
 
   // ── Conveniences ───────────────────────────────────────────────────
@@ -548,18 +1019,7 @@ export class DocSigningClient {
       if (!hasPlacements(signer)) defaultPlacement(index, 1);
     });
     const key = opts.idempotencyKey;
-    // The base key is checked itself: '' would otherwise become ':upload',
-    // a valid key shared by every send that also passed ''.
-    if (
-      key !== undefined &&
-      (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)
-    ) {
-      throw new DocSigningError(
-        'invalid_argument',
-        `idempotencyKey for sendForSignature must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
-        { reason: 'invalid_idempotency_key' },
-      );
-    }
+    assertCompositeIdempotencyKey(key, 'idempotencyKey for sendForSignature');
     const step = (name: string): DocSigningWriteOptions => ({
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
@@ -577,6 +1037,8 @@ export class DocSigningClient {
         description: input.description,
         signingOrder: input.signingOrder,
         signers: normalizeSigners(input.signers, document.pageCount, input.signingOrder),
+        groups: input.groups,
+        allowEmbeddedSigning: input.allowEmbeddedSigning,
         expiresInDays: input.expiresInDays,
       },
       step('create'),
@@ -586,9 +1048,11 @@ export class DocSigningClient {
   }
 
   /**
-   * Poll an envelope until every signer has signed and the signed copy is
-   * sealed. Resolves with the completed envelope. Rejects with
-   * `DocSigningIncompleteError` if it is voided, expires or fails, and with
+   * Poll an envelope until every signer has signed (with signer groups: every
+   * group has reached its threshold) and the signed copy is sealed. Resolves
+   * with the completed envelope. Rejects with `DocSigningIncompleteError` if
+   * it is voided, expires or fails, or a signer group can no longer reach its
+   * threshold, and with
    * `DocSigningTimeoutError` when `timeoutMs` passes first — signing waits on
    * people, so a timeout says nothing about the envelope; poll again later.
    */
@@ -616,6 +1080,11 @@ export class DocSigningClient {
         opts.onPoll?.(last);
         if (last.status === 'completed') return last;
         if (last.status === 'voided' || last.status === 'expired' || last.status === 'failed') {
+          throw new DocSigningIncompleteError(last);
+        }
+        // The server leaves such an envelope `active` and never finalizes
+        // it: waiting on would only ever end in the timeout.
+        if (last.status === 'active' && last.groups?.some((group) => group.status === 'failed')) {
           throw new DocSigningIncompleteError(last);
         }
       } catch (err) {
@@ -646,7 +1115,7 @@ export class DocSigningClient {
   // ── HTTP ───────────────────────────────────────────────────────────
 
   private async request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     opts: {
       auth: boolean;
@@ -657,9 +1126,13 @@ export class DocSigningClient {
       timeoutMs?: number;
       /** False for the one route that answers 2xx with no body. */
       expectBody?: boolean;
+      /** The route answers 2xx with a file: resolve with its bytes and headers. Errors are still JSON. */
+      binary?: boolean;
     },
   ): Promise<unknown> {
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const headers: Record<string, string> = {
+      Accept: opts.binary ? 'application/pdf, application/json' : 'application/json',
+    };
     if (method === 'POST') {
       const key = opts.idempotencyKey ?? randomUUID();
       if (!IDEMPOTENCY_KEY.test(key)) {
@@ -695,7 +1168,8 @@ export class DocSigningClient {
     const signal = opts.signal ? AbortSignal.any([opts.signal, timeout]) : timeout;
 
     let res: Response;
-    let text: string;
+    let text = '';
+    let bytes: Uint8Array | undefined;
     try {
       res = await fetch(`${this.transport.baseUrl}/v1/doc-signing${path}`, {
         method,
@@ -703,7 +1177,8 @@ export class DocSigningClient {
         body,
         signal,
       });
-      text = await res.text();
+      if (opts.binary && res.ok) bytes = new Uint8Array(await res.arrayBuffer());
+      else text = await res.text();
     } catch (cause) {
       if (opts.signal?.aborted) {
         throw new DocSigningError('aborted', 'The request was aborted', { cause });
@@ -732,6 +1207,13 @@ export class DocSigningClient {
     }
     if (!res.ok) {
       throw docSigningErrorFromResponse(res.status, json, res.headers.get('retry-after'));
+    }
+    if (bytes) {
+      return {
+        bytes,
+        contentType: res.headers.get('content-type'),
+        disposition: res.headers.get('content-disposition'),
+      };
     }
     // A 2xx that is not the JSON this route returns (a proxy's page, an empty
     // body) is a failure, not an `undefined` result for the caller to trip on.

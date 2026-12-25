@@ -65,12 +65,21 @@ Every command takes `--json` and exits non-zero on failure.
 
 | Command | What it does |
 |---------|--------------|
-| `bkey docsign send <file> --signer <email-or-did>…` | Upload and send. `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait [--timeout <s>]`, `--idempotency-key`. |
+| `bkey docsign send <file> --signer <email-or-did>…` | Upload and send. `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait [--timeout <s>]`, `--idempotency-key`. `--group "<name>:<threshold>:<signer>,<signer>,…"` declares a signer group (see below). |
 | `bkey docsign status <id>` | The request and who has signed. |
 | `bkey docsign list [--status <s>] [--limit <n>]` | Your requests, newest first. |
 | `bkey docsign void <id> [--reason <text>]` | Cancel a request that is not completed. |
+| `bkey docsign remind <id> [--signer-id <id>]` | Email a reminder to the signers who have not answered, or to one of them. |
 | `bkey docsign audit <id>` | The audit trail, oldest first. |
+| `bkey docsign templates list [--status active\|archived] [--limit <n>]` | Your templates, newest first. |
+| `bkey docsign templates get <id>` | A template, its roles and how many fields each has. |
+| `bkey docsign templates create <file> --name <text> --role <role[=name]>…` | Upload a PDF and save it as a template. Each role is a signer with one signature box on the last page. `--sequential`, `--expires-in-days`, `--message`, `--description`, `--idempotency-key`. |
+| `bkey docsign templates use <id> --signer <role>=<email-or-did>…` | Start a request from a template. A draft unless `--send` is given. `--title`, `--message`, `--expires-in-days`, `--idempotency-key`. |
+| `bkey docsign templates delete <id> --yes` | Delete a template for good. Requests already made from it are not changed. |
 | `bkey docsign download <id> [-o file.pdf]` | The PDF as uploaded. |
+| `bkey docsign bulk send <template-id> --csv <file> --yes` | Send a template to everyone in a CSV file, one request for each row. `--skip-invalid`, `--title`, `--message`, `--expires-in-days` and `--idempotency-key` as below. |
+| `bkey docsign bulk status <template-id> <bulk-send-id> [--rows pending\|sent\|failed]` / `list <template-id>` / `cancel <template-id> <bulk-send-id>` | How far a bulk send is, a template's bulk sends, and stopping the rows not yet sent. |
+| `bkey docsign certificate <id> [-o file.pdf] [--force]` | The Certificate of Completion of a completed request: a PDF saying how it was signed. |
 | `bkey docsign verify <id> [--file signed.pdf]` | Public check; needs no login. |
 
 ### AI agents (MCP)
@@ -93,7 +102,46 @@ draft ──send──▶ active ──all signed──▶ finalizing ──▶ 
 4. **Sign.** Each signer approves on their phone. A signer's status goes `pending` → `notified` → `signed` or `rejected`. With `signingOrder: 'sequential'`, the next step is asked only when the one before it has signed.
 5. **Complete.** BKey stamps the signatures into a signed copy, records its hash, and emails it to the owner and to signers named by email.
 
-`sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed.
+`sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed. `remind(id)` emails the signers who have not answered again (`remind(id, { signerId })` for one) and resolves with what happened for each: `reminded`, `not_waiting`, `too_soon`, `signer_limit`, `envelope_limit`, `no_email`, `embedded_only` or `failed`. A signer gets three reminders per request in all, automatic ones included, and is left alone for a day after any notice.
+
+### Certificate of Completion
+
+`getCertificate(id)` returns a separate PDF that says how a completed request was signed: who, when and by what means. It is made when you ask and is not the signed document.
+
+```ts
+const { bytes, filename } = await bkey.docSigning.getCertificate(envelope.id);
+await writeFile('certificate.pdf', bytes); // `filename` is the server's name for it: do not use it as a path unchecked
+```
+
+The request's owner and every recipient with a BKey account may read it, and what they get differs. The owner's copy has every recipient's address and the IP address and device each signer answered from. A recipient's copy has their own address, other people's masked, and no IP address or device. Anyone else is refused (`permission_denied`). Until the request is completed the call rejects with `not_completed`; if the server cannot seal the certificate it rejects with `unavailable`, which is safe to retry. The token needs `docsign:read`, and the route takes 20 calls a minute.
+
+### Templates
+
+A template is a saved document with named roles ("Tenant", "Landlord") and the fields each role fills. Starting a request from one means saying who fills each role:
+
+```ts
+const doc = await bkey.docSigning.uploadDocument({ file, filename: 'lease.pdf' });
+const template = await bkey.docSigning.createTemplate({
+  documentId: doc.id,
+  name: 'Lease',
+  roles: [{ key: 'tenant', name: 'Tenant' }],
+  fields: [{ roleKey: 'tenant', pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.07 }],
+});
+
+const envelope = await bkey.docSigning.useTemplate(template.id, {
+  recipients: [{ roleKey: 'tenant', signerEmail: 'ada@example.com' }],
+  activate: true, // without it the result is a draft and nobody is asked; send it with send(id)
+});
+```
+
+```bash
+bkey docsign templates create lease.pdf --name Lease --role tenant=Tenant
+bkey docsign templates use <template-id> --signer "tenant=Ada <ada@example.com>" --send
+```
+
+The envelope is a copy: editing, archiving or deleting the template later changes nothing in it, and `envelope.metadata.templateId` only notes where it came from. Every signer role needs a recipient; a viewer or cc role nobody fills is left out. A field's `type` is `signature`, `initials` or `date`. In a sequential template the signer steps run 1, 2, 3 with none skipped (`template_step_gap`). An archived template cannot be used until it is unarchived (`template_archived`); another account's template answers `not_found`. `updateTemplate` replaces `roles` and `fields` together or not at all. An account keeps at most 200 templates by default, with up to 20 roles and 200 fields each.
+
+With `activate: true`, the draft exists before it is sent: if sending is refused the call rejects and the draft stays in `list`.
 
 ### Where signatures go
 
@@ -112,6 +160,8 @@ Every POST carries an `X-Idempotency-Key`. The SDK generates one per call. To ma
 ```typescript
 await bkey.docSigning.sendForSignature(input, { idempotencyKey: `nda-${orderId}` });
 ```
+
+Only a successful answer is replayed; after an error the key is free again. So when `useTemplate` with `activate: true` makes the draft and sending it is refused, a retry with the same key makes a second draft. Find the first one in `list` and `send(id)` it instead.
 
 ### Errors
 
@@ -167,7 +217,30 @@ A request that is not completed yet answers `not_found`.
 | List | Newest 100 at most per call; no cursor yet |
 | Public verify | 30 requests a minute per caller |
 | Idempotency key | 1–128 printable ASCII characters |
-| Reminders | Up to 3 per signer, sent automatically |
+| Reminders | Up to 3 per signer, sent automatically or asked for with `remind` |
+
+### Bulk send
+
+`bulkSend(templateId, { rows })` sends one template to a list of people: one envelope for each row, made and sent by the server after the call returns. It is off unless the deployment turns it on (`DOC_SIGNING_BULK_SEND_ENABLED`); until then every call is refused with `unavailable` (`bulk_send_disabled`).
+
+```ts
+const bulk = await bkey.docSigning.bulkSend(template.id, {
+  rows: [
+    { recipients: [{ signerEmail: 'ada@example.com', name: 'Ada' }] },
+    { recipients: [{ signerEmail: 'ben@example.com' }], message: 'Hello Ben' },
+  ],
+});
+const { counts, rows, nextAfter } = await bkey.docSigning.getBulkSend(template.id, bulk.id, { status: 'failed' });
+```
+
+```bash
+bkey docsign bulk send <template-id> --csv people.csv --yes
+bkey docsign bulk status <template-id> <bulk-send-id> --rows failed
+```
+
+A row's recipients are those of `useTemplate`; `roleKey` may be left out when the template has exactly one role. A list is at most 500 rows and 4 MiB of JSON (`BULK_SEND_LIMITS`), and an account sends a limited number of rows in 24 hours (`bulk_send_daily_cap`; 2000 unless the deployment says otherwise). Every row is checked before anything is queued. With any problem nothing is sent and the error (`bulk_send_rows_invalid`) lists them in `problems`, each with its `rowIndex` from 0; two rows naming the same people in the same roles count as one mistake. With `skipInvalid: true` those rows are recorded as `failed` and the rest are sent; the answer lists them in `skipped`. A row is `pending`, `sent` or `failed`; a row a cancel stopped is `failed` with the `failureReason` `canceled`, so `getBulkSend({ status: 'failed' })` and `--rows failed` list those too. `counts` tells the two apart: `failed` (tried and refused, or invalid) and `canceled`. `cancelBulkSend` stops the rows not yet sent and leaves the envelopes already made: void those one by one.
+
+The CLI reads the list from a CSV file whose first line names the columns: `email` (or `did`), `name` and `message` for a template with one role, and `<role>.email`, `<role>.did` and `<role>.name` for one with several. A role with nothing in its columns is left out of that row. It refuses a column it does not know, checks every row before calling the API, names problems by the file's line, and sends nothing without `--yes`.
 
 ## What is coming
 
@@ -175,8 +248,9 @@ These are not available yet. Names are fixed so today's code keeps working when 
 
 - **Scopes.** `docsign:read`, `docsign:send` and `docsign:manage` on OAuth clients. Today any token of the owner can use these routes.
 - **Webhooks.** `envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, `envelope.voided`, `envelope.expired`. Payloads will carry ids and statuses only; you fetch the detail. Until then, poll with `waitForCompletion`.
-- **Templates and bulk send.**
+- **Boxes a signer fills in on a template**, and **importing templates** from another product.
 - **Fillable fields.**
 - **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
 - **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.
-- **Embedded signing** inside your own site. It will be off unless enabled for a client.
+- **Signer groups: "any 2 of these 3".** The SDK already sends them: `groups: [{ key: 'board', name: 'Board', threshold: 2 }]` on `createEnvelope` or `sendForSignature`, and `group: 'board'` on each member. The request completes when every signer outside a group has signed and every group has reached its threshold; a member who had not answered by then is `not_needed`. Read `envelope.groups` for each group's count and `status` (`open`, `met`, `failed`). A group that can no longer reach its threshold leaves the request `active` and never completed: `waitForCompletion` rejects with `reason: 'group_threshold_unreachable'`. Until the server has the feature on, a request with a group is refused (`quorum_disabled`). From the CLI: `bkey docsign send board.pdf --group "Board:2:ada@example.com,ben@example.com,cy@example.com"` (repeatable; at most 5 groups of 2 to 20 members, and 20 signers in the whole request, group members included, because the CLI places every signature in a default box; a name with a comma goes in double quotes; a person is listed once; with `--sequential` the groups come after the `--signer` signers, each group one step).
+- **Embedded signing** inside your own site. The SDK already has it: mark a signer `deliverBy: 'embedded'` so BKey sends them no email, then call `createEmbeddedLink(envelopeId, signerId, { returnUrl })` and send their browser to `url` (a top-level navigation; the page cannot be framed). It needs an OAuth client token with the scope `docsign:embed` (`DOCSIGN_EMBED_SCOPE`) and is off unless enabled (`embedded_signing_disabled`). Two things to know before using it. **You vouch for the signer:** the signature is recorded, in the proof and on the check page, as "Identified by &lt;your name&gt;, not by BKey", never as an email-link or app signature. **The return URL proves nothing:** anyone can open it, so learn the outcome from the `signer.signed` / `signer.rejected` webhook or by reading the request. Each call makes a new link and ends the last one; never log or cache it.
