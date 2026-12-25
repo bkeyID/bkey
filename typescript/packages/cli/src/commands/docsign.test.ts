@@ -2,14 +2,14 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateKeyPairSync, sign } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BKey, DocSigningError, DocSigningIncompleteError, DocSigningTimeoutError } from '@bkey/sdk';
 import type { Envelope } from '@bkey/sdk';
 import { canonicalSha256Hex } from '@bkey/doc-verify';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
-import { matchFingerprint, parseSigner, publicApiUrl, safePdfName, sha256Hex } from '../lib/docsign.js';
+import { matchFingerprint, parseGroups, parseSigner, publicApiUrl, safePdfName, sha256Hex, writeFileAtomic } from '../lib/docsign.js';
 
 const ID = '3f0c8f5e-1d0a-4a52-9a53-0d6f7a1b2c3d';
 const PDF = Buffer.from('%PDF-1.7\n%test\n');
@@ -73,8 +73,10 @@ function harness() {
     get: vi.fn(),
     list: vi.fn(),
     void: vi.fn(),
+    remind: vi.fn(),
     auditTrail: vi.fn(),
     downloadUrl: vi.fn(),
+    getCertificate: vi.fn(),
     verify: vi.fn(),
   };
   const out: string[] = [];
@@ -390,7 +392,7 @@ describe('bkey docsign send', () => {
     expect(h.err).toEqual([
       expect.stringContaining('No such file'),
       expect.stringContaining('is not a PDF'),
-      expect.stringContaining('At least one --signer'),
+      expect.stringContaining('At least one --signer or --group is required'),
       expect.stringContaining('Invalid --signer'),
     ]);
     expect(h.api.sendForSignature).not.toHaveBeenCalled();
@@ -506,6 +508,173 @@ describe('bkey docsign send', () => {
       envelope_id: ID,
       error: { code: 'failed_precondition', reason: 'envelope_voided' },
     });
+  });
+});
+
+describe('bkey docsign send --group', () => {
+  const BOARD = 'Board:2:Ada <ada@example.com>,ben@example.com,did:bkey:cy';
+
+  it('declares the group and ties each member to it; steps are left to the SDK', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    expect(await h.run('send', pdfPath, '--signer', 'ceo@example.com', '--group', BOARD, '--sequential')).toBe(0);
+    const [input] = h.api.sendForSignature.mock.calls[0];
+    expect(input.groups).toEqual([{ key: 'g1', name: 'Board', threshold: 2 }]);
+    expect(input.signingOrder).toBe('sequential');
+    expect(input.signers).toEqual([
+      { signerEmail: 'ceo@example.com' },
+      { signerEmail: 'ada@example.com', signerName: 'Ada', group: 'g1' },
+      { signerEmail: 'ben@example.com', group: 'g1' },
+      { signerDid: 'did:bkey:cy', group: 'g1' },
+    ]);
+  });
+
+  it('a request can be groups only, and sends no groups member without --group', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    expect(await h.run('send', pdfPath, '--group', 'A:1:a@example.com,b@example.com', '--group', 'B:2:c@example.com,d@example.com')).toBe(0);
+    expect(h.api.sendForSignature.mock.calls[0][0].groups).toEqual([
+      { key: 'g1', name: 'A', threshold: 1 },
+      { key: 'g2', name: 'B', threshold: 2 },
+    ]);
+    await h.run('send', pdfPath, '--signer', 'a@example.com');
+    expect('groups' in h.api.sendForSignature.mock.calls[1][0]).toBe(false);
+  });
+
+  it.each([
+    ['Board:2', 'expected "<name>:<threshold>:<signer>'],
+    [':2:a@example.com,b@example.com', 'expected "<name>:<threshold>:<signer>'],
+    ['Board:two:a@example.com,b@example.com', 'expected "<name>:<threshold>:<signer>'],
+    ['Board:0:a@example.com,b@example.com', 'expected "<name>:<threshold>:<signer>'],
+    ['Board:1:a@example.com', 'a group has 2 to 20 members, got 1'],
+    ['Board:3:a@example.com,b@example.com', 'from 1 to the number of members (2), got 3'],
+    ['Board:1:a@example.com,nobody', 'Invalid --group member "nobody"'],
+    [`Board:1:${Array.from({ length: 21 }, (_, i) => `m${i}@example.com`).join(',')}`, 'got 21'],
+  ])('refuses --group %j before anything is sent', async (value, message) => {
+    const h = harness();
+    expect(await h.run('send', pdfPath, '--group', value)).toBe(1);
+    expect(h.err.join('')).toContain(message);
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+  });
+
+  it('refuses a sixth group, two groups of one name, and a person listed twice', async () => {
+    const h = harness();
+    const group = (name: string, a: string, b: string) => ['--group', `${name}:1:${a}@example.com,${b}@example.com`];
+    const six = ['a', 'b', 'c', 'd', 'e', 'f'].flatMap((n) => group(n, `${n}1`, `${n}2`));
+    expect(await h.run('send', pdfPath, ...six)).toBe(1);
+    expect(await h.run('send', pdfPath, ...group('Board', 'a', 'b'), ...group('board', 'c', 'd'))).toBe(1);
+    expect(await h.run('send', pdfPath, ...group('A', 'a', 'b'), ...group('B', 'c', 'A'))).toBe(1);
+    expect(await h.run('send', pdfPath, '--signer', 'a@example.com', ...group('A', 'a', 'b'))).toBe(1);
+    expect(h.err).toEqual([
+      expect.stringContaining('At most 5 --group'),
+      expect.stringContaining('Two --group are named "board"'),
+      expect.stringContaining('a@example.com is listed more than once'),
+      expect.stringContaining('a@example.com is listed more than once'),
+    ]);
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+    expect(parseGroups([]).groups).toEqual([]);
+  });
+
+  it('refuses more than 20 signers in all before any upload, and takes exactly 20', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    const group = (name: string, size: number) => [
+      '--group',
+      `${name}:1:${Array.from({ length: size }, (_, i) => `${name}${i}@example.com`).join(',')}`,
+    ];
+    expect(await h.run('send', pdfPath, ...group('a', 11), ...group('b', 11))).toBe(1);
+    expect(h.err.join('')).toContain('at most 20 signers in all, group members included; got 22');
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+    expect(await h.run('send', pdfPath, '--signer', 'ceo@example.com', ...group('a', 10), ...group('b', 9))).toBe(0);
+    expect(h.api.sendForSignature.mock.calls[0][0].signers).toHaveLength(20);
+  });
+
+  it('a quoted name with a comma is one member; a quote never closed is refused, naming the member', async () => {
+    expect(parseGroups(['Board:1:"Doe, Jane" <jane@example.com>,ben@example.com']).members).toEqual([
+      { signerEmail: 'jane@example.com', signerName: 'Doe, Jane', group: 'g1' },
+      { signerEmail: 'ben@example.com', group: 'g1' },
+    ]);
+    const h = harness();
+    expect(await h.run('send', pdfPath, '--group', 'Board:1:ben@example.com,"Doe, Jane <jane@example.com>')).toBe(1);
+    expect(h.err.join('')).toContain('Invalid --group "Board": the member "Doe, Jane <jane@example.com> has a double quote that is never closed');
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+  });
+
+  it('prints the server\'s refusal as it came when groups are not switched on', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockRejectedValue(
+      new DocSigningError('failed_precondition', 'doc-signing: signer groups are not available yet', {
+        status: 400,
+        reason: 'quorum_disabled',
+      }),
+    );
+    expect(await h.run('send', pdfPath, '--group', BOARD, '--json')).toBe(1);
+    expect(h.json().error).toEqual({
+      code: 'failed_precondition',
+      reason: 'quorum_disabled',
+      status: 400,
+      message: 'doc-signing: signer groups are not available yet',
+    });
+  });
+});
+
+describe('bkey docsign remind', () => {
+  const answer = {
+    envelopeId: ID,
+    reminded: 1,
+    signers: [
+      { signerId: 's1', result: 'reminded' },
+      { signerId: 's2', result: 'too_soon' },
+      { signerId: 's3', result: 'later_result' },
+    ],
+  };
+
+  it('reminds everyone waiting and says what happened for each signer, by name when the request can be read', async () => {
+    const h = harness();
+    h.api.remind.mockResolvedValue(answer);
+    h.api.get.mockResolvedValue(envelope('active'));
+    expect(await h.run('remind', ID)).toBe(0);
+    expect(h.api.remind).toHaveBeenCalledWith(ID, { signerId: undefined });
+    expect(h.out).toEqual([
+      'Reminded 1 signer by email.',
+      '  Alex <alex@example.com>: reminder sent',
+      '  s2: not reminded: notified or reminded too recently',
+      '  s3: later_result',
+    ]);
+  });
+
+  it('--signer-id reminds one signer; nobody reminded is still exit 0; ids are printed when the request cannot be read', async () => {
+    const h = harness();
+    h.api.remind.mockResolvedValue({ envelopeId: ID, reminded: 0, signers: [{ signerId: 's1', result: 'not_waiting' }] });
+    h.api.get.mockRejectedValue(new DocSigningError('network', 'down'));
+    expect(await h.run('remind', ID, '--signer-id', 's1')).toBe(0);
+    expect(h.api.remind).toHaveBeenCalledWith(ID, { signerId: 's1' });
+    expect(h.out).toEqual([
+      'No reminder was sent.',
+      '  s1: not waiting to sign (signed, declined, not asked yet, or not a signer)',
+    ]);
+  });
+
+  it('--json prints the answer as the API returned it and reads nothing else', async () => {
+    const h = harness();
+    h.api.remind.mockResolvedValue(answer);
+    expect(await h.run('remind', ID, '--json')).toBe(0);
+    expect(h.json()).toEqual(answer);
+    expect(h.api.get).not.toHaveBeenCalled();
+  });
+
+  it('exits 1 with the server\'s refusal', async () => {
+    const h = harness();
+    h.api.remind.mockRejectedValue(
+      new DocSigningError('failed_precondition', 'doc-signing: can only remind signers of an active envelope', {
+        status: 412,
+        reason: 'envelope_not_active',
+      }),
+    );
+    expect(await h.run('remind', ID)).toBe(1);
+    expect(h.err[0]).toContain('can only remind signers of an active envelope');
+    expect(await h.run('remind', ID, '--json')).toBe(1);
+    expect(h.json().error).toMatchObject({ code: 'failed_precondition', reason: 'envelope_not_active', status: 412 });
   });
 });
 
@@ -729,6 +898,152 @@ describe('bkey docsign download', () => {
     expect(await h.run('download', ID, '-o', target)).toBe(1);
     expect(h.err[0]).toContain('HTTP 403');
     expect(existsSync(target)).toBe(false);
+  });
+});
+
+describe('bkey docsign certificate', () => {
+  const CERT = Buffer.from('%PDF-1.7\ncertificate');
+  const answer = { bytes: new Uint8Array(CERT), filename: `certificate-of-completion-${ID}.pdf`, contentType: 'application/pdf' };
+
+  it('writes the PDF where -o says and prints where; --json prints what was written, not the bytes', async () => {
+    const h = harness();
+    h.api.getCertificate.mockResolvedValue(answer);
+    const target = join(dir, 'cert.pdf');
+    expect(await h.run('certificate', ID, '-o', target)).toBe(0);
+    expect(h.api.getCertificate).toHaveBeenCalledWith(ID);
+    expect(readFileSync(target).equals(CERT)).toBe(true);
+    expect(h.out).toEqual([
+      `Wrote ${target} (${CERT.length} bytes, sha256 ${sha256Hex(CERT)})`,
+      'This is the Certificate of Completion: how the document was signed. It is not the signed document.',
+    ]);
+    // Nothing is left beside it.
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+    const other = join(dir, 'cert2.pdf');
+    h.out.length = 0;
+    expect(await h.run('certificate', ID, '--output', other, '--json')).toBe(0);
+    expect(h.json()).toEqual({ id: ID, path: other, bytes: CERT.length, sha256: sha256Hex(CERT), contentType: 'application/pdf' });
+  });
+
+  it('refuses to overwrite without --force, before asking the server; and also a file that appeared meanwhile', async () => {
+    const h = harness();
+    h.api.getCertificate.mockResolvedValue(answer);
+    expect(await h.run('certificate', ID, '-o', pdfPath)).toBe(1);
+    expect(h.err[0]).toBe(`Failed: ${pdfPath} already exists (use --force to overwrite)`);
+    expect(h.api.getCertificate).not.toHaveBeenCalled();
+    expect(readFileSync(pdfPath).equals(PDF)).toBe(true);
+
+    const late = join(dir, 'late.pdf');
+    h.api.getCertificate.mockImplementation(async () => {
+      writeFileSync(late, 'someone else wrote this');
+      return answer;
+    });
+    expect(await h.run('certificate', ID, '-o', late)).toBe(1);
+    expect(h.err.at(-1)).toBe(`Failed: ${late} already exists (use --force to overwrite)`);
+    expect(readFileSync(late, 'utf8')).toBe('someone else wrote this');
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+
+    h.api.getCertificate.mockResolvedValue(answer);
+    expect(await h.run('certificate', ID, '-o', pdfPath, '--force')).toBe(0);
+    expect(readFileSync(pdfPath).equals(CERT)).toBe(true);
+  });
+
+  it('without -o, writes a plain name in the current directory, whatever the server says', async () => {
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const [serverName, expected] of [
+        [answer.filename, `certificate-of-completion-${ID}.pdf`],
+        ['../../escape.pdf', 'escape.pdf'],
+        ['', `${ID}.pdf`],
+      ]) {
+        const h = harness();
+        h.api.getCertificate.mockResolvedValue({ ...answer, filename: serverName });
+        expect(await h.run('certificate', ID, '--json')).toBe(0);
+        expect(h.json().path).toBe(join(process.cwd(), expected!));
+        expect(existsSync(join(process.cwd(), expected!))).toBe(true);
+      }
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+
+  it('saves under the longest file name the disk allows', async () => {
+    const h = harness();
+    h.api.getCertificate.mockResolvedValue(answer);
+    const target = join(dir, `${'a'.repeat(246)}.pdf`);
+    expect(await h.run('certificate', ID, '-o', target)).toBe(0);
+    expect(h.err).toEqual([]);
+    expect(readFileSync(target).equals(CERT)).toBe(true);
+    expect(readdirSync(dir).filter((name) => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it("reports the server's refusal and writes nothing", async () => {
+    const h = harness();
+    const target = join(dir, 'none.pdf');
+    h.api.getCertificate.mockRejectedValue(
+      new DocSigningError('failed_precondition', 'doc-signing: envelope is not completed', { status: 412, reason: 'not_completed' }),
+    );
+    expect(await h.run('certificate', ID, '-o', target)).toBe(1);
+    expect(h.err).toEqual(['Failed: doc-signing: envelope is not completed']);
+    expect(await h.run('certificate', ID, '-o', target, '--json')).toBe(1);
+    expect(h.json().error).toEqual({ code: 'failed_precondition', reason: 'not_completed', status: 412, message: 'doc-signing: envelope is not completed' });
+    expect(existsSync(target)).toBe(false);
+  });
+});
+
+describe('writeFileAtomic', () => {
+  const code = (name: string) => Object.assign(new Error(name), { code: name });
+  const temps = () => readdirSync(dir).filter((name) => name.endsWith('.tmp'));
+  const bytes = new Uint8Array(Buffer.from('%PDF-new'));
+
+  it('where the disk has no hard links, makes the target itself, and still never replaces a file', () => {
+    for (const refusal of ['EPERM', 'ENOTSUP', 'EXDEV']) {
+      const target = join(dir, `${refusal}.pdf`);
+      const link = vi.fn(() => {
+        throw code(refusal);
+      });
+      writeFileAtomic(target, bytes, false, { write: writeFileSync, link });
+      expect(link).toHaveBeenCalledTimes(1);
+      expect(readFileSync(target, 'utf8')).toBe('%PDF-new');
+      // The name is taken now: the same call fails with EEXIST and the file stays.
+      writeFileSync(target, 'kept');
+      expect(() => writeFileAtomic(target, bytes, false, { write: writeFileSync, link })).toThrow(expect.objectContaining({ code: 'EEXIST' }));
+      expect(readFileSync(target, 'utf8')).toBe('kept');
+    }
+    expect(temps()).toEqual([]);
+  });
+
+  it('leaves nothing behind when a write fails partway: not the temporary file, not half a target', () => {
+    const partial = (failAt: (path: string) => boolean) => (path: string, data: Uint8Array, options: { flag: 'wx' }) => {
+      if (!failAt(path)) return writeFileSync(path, data, options);
+      writeFileSync(path, data.subarray(0, 3), options);
+      throw code('ENOSPC');
+    };
+    const target = join(dir, 'partial.pdf');
+    // The temporary write fails.
+    expect(() => writeFileAtomic(target, bytes, false, { write: partial((path) => path.endsWith('.tmp')), link: () => undefined })).toThrow(expect.objectContaining({ code: 'ENOSPC' }));
+    expect([temps(), existsSync(target)]).toEqual([[], false]);
+    // No hard links, and then the write of the target itself fails.
+    const noLink = () => {
+      throw code('EPERM');
+    };
+    expect(() => writeFileAtomic(target, bytes, false, { write: partial((path) => path === target), link: noLink })).toThrow(expect.objectContaining({ code: 'ENOSPC' }));
+    expect([temps(), existsSync(target)]).toEqual([[], false]);
+  });
+
+  it('with force replaces the file; the temporary name is short and beside the target', () => {
+    const seen: string[] = [];
+    const write = (path: string, data: Uint8Array, options: { flag: 'wx' }) => {
+      seen.push(path);
+      writeFileSync(path, data, options);
+    };
+    writeFileAtomic(pdfPath, bytes, true, { write, link: () => undefined });
+    expect(readFileSync(pdfPath, 'utf8')).toBe('%PDF-new');
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.slice(0, dir.length + 1)).toBe(`${dir}/`);
+    expect(seen[0]!.slice(dir.length + 1)).toMatch(/^\.bkey-[0-9a-f]{8}\.tmp$/);
+    expect(temps()).toEqual([]);
   });
 });
 

@@ -1,7 +1,21 @@
 // copyright © 2025-2026 bkey inc. all rights reserved.
 
-import { createHash } from 'node:crypto';
-import type { AuditEvent, Envelope, SignerShorthand, VerificationResult } from '@bkey/sdk';
+import { printable } from '@bkey/doc-verify';
+import { createHash, randomBytes } from 'node:crypto';
+import { linkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import type {
+  AuditEvent,
+  Envelope,
+  RemindResult,
+  SignerGroupInput,
+  SignerShorthand,
+  Template,
+  TemplateRecipient,
+  TemplateRoleInput,
+  TemplateSummary,
+  VerificationResult,
+} from '@bkey/sdk';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -13,20 +27,190 @@ export function isUuid(value: string): boolean {
  * Parse one `--signer` value: an email address, a DID, or either of them with
  * a display name in front — `"Alex Doe <alex@example.com>"`.
  */
-export function parseSigner(raw: string): Exclude<SignerShorthand, string> {
+export function parseSigner(raw: string, flag = '--signer'): Exclude<SignerShorthand, string> {
   const value = raw.trim();
   const named = /^(.*)<([^<>]+)>$/.exec(value);
   const address = (named ? named[2]! : value).trim();
   const name = named ? named[1]!.trim().replace(/^"(.*)"$/, '$1').trim() : '';
-  if (!address) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+  if (!address) throw new Error(`Invalid ${flag} "${raw}": expected an email address or a DID`);
 
   const who = address.startsWith('did:')
     ? { signerDid: address }
     : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
       ? { signerEmail: address }
       : null;
-  if (!who) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+  if (!who) throw new Error(`Invalid ${flag} "${raw}": expected an email address or a DID`);
   return name ? { ...who, signerName: name } : who;
+}
+
+/** A template role's key, as the server takes it (bkey-id-backend `templates.types.ts` `roleKey`). */
+const ROLE_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function roleKeyOf(raw: string, flag: string, example: string): { key: string; rest: string | null } {
+  const at = raw.indexOf('=');
+  const key = (at === -1 ? raw : raw.slice(0, at)).trim();
+  if (!ROLE_KEY.test(key)) {
+    throw new Error(
+      `Invalid ${flag} "${raw}": expected ${example}, where the role is 1 to 64 of a-z, 0-9, "_" and "-"`,
+    );
+  }
+  return { key, rest: at === -1 ? null : raw.slice(at + 1) };
+}
+
+/**
+ * Parse one `--role` value of `templates create`: `tenant` or
+ * `tenant=Tenant`. The name defaults to the key.
+ */
+export function parseTemplateRole(raw: string): TemplateRoleInput {
+  const { key, rest } = roleKeyOf(raw, '--role', '<role> or <role>=<name>');
+  const name = (rest ?? key).trim();
+  if (!name) throw new Error(`Invalid --role "${raw}": the name after "=" is empty`);
+  return { key, name };
+}
+
+/**
+ * Parse one `--signer` value of `templates use`: a role and who fills it,
+ * `tenant=ada@example.com`. The part after "=" is written as for
+ * `send --signer`: an email address or a DID, optionally "Name <address>".
+ */
+export function parseRoleSigner(raw: string): TemplateRecipient {
+  const { key, rest } = roleKeyOf(raw, '--signer', '<role>=<email-or-did>');
+  if (rest === null) throw new Error(`Invalid --signer "${raw}": expected <role>=<email-or-did>`);
+  const who = parseSigner(rest);
+  return {
+    roleKey: key,
+    ...(who.signerDid ? { signerDid: who.signerDid } : { signerEmail: who.signerEmail }),
+    ...(who.signerName ? { name: who.signerName } : {}),
+  };
+}
+
+/** The server's bounds on signer groups (bkey-id-backend `QUORUM_LIMITS`). */
+export const GROUP_LIMITS = { maxGroups: 5, minMembers: 2, maxMembers: 20 } as const;
+
+type ParsedSigner = Exclude<SignerShorthand, string>;
+
+/**
+ * Parse the `--group` values of `send`: `"<name>:<threshold>:<signer>,<signer>,…"`,
+ * each signer written as for `--signer` (a name with a comma goes in double
+ * quotes). Any `threshold` of a group's members
+ * must sign. Returns the groups and their members, each member tied to its
+ * group by a key made here (`g1`, `g2`, …; the server does not keep it).
+ *
+ * Refuses only what the server is certain to refuse: more than 5 groups, a
+ * group of fewer than 2 or more than 20 members, a threshold outside 1 to the
+ * number of members, and two groups of one name. Everything else, and whether
+ * groups are available at all, is the server's answer.
+ */
+export function parseGroups(raw: string[]): { groups: SignerGroupInput[]; members: ParsedSigner[] } {
+  if (raw.length > GROUP_LIMITS.maxGroups) {
+    throw new Error(`At most ${GROUP_LIMITS.maxGroups} --group are allowed, got ${raw.length}`);
+  }
+  const groups: SignerGroupInput[] = [];
+  const members: ParsedSigner[] = [];
+  for (const value of raw) {
+    // The members may hold colons (a DID); the name and the threshold may not.
+    const parts = /^([^:]*):([^:]*):(.*)$/s.exec(value);
+    const name = parts?.[1]!.trim();
+    const count = parts?.[2]!.trim() ?? '';
+    if (!parts || !name || !/^[1-9][0-9]?$/.test(count)) {
+      throw new Error(
+        `Invalid --group "${value}": expected "<name>:<threshold>:<signer>,<signer>,…", e.g. "Board:2:ada@example.com,ben@example.com,cy@example.com"`,
+      );
+    }
+    const list = splitMembers(parts[3]!, name);
+    if (list.length < GROUP_LIMITS.minMembers || list.length > GROUP_LIMITS.maxMembers) {
+      throw new Error(
+        `Invalid --group "${name}": a group has ${GROUP_LIMITS.minMembers} to ${GROUP_LIMITS.maxMembers} members, got ${list.length}`,
+      );
+    }
+    const threshold = Number(count);
+    if (threshold > list.length) {
+      throw new Error(
+        `Invalid --group "${name}": the threshold must be from 1 to the number of members (${list.length}), got ${threshold}`,
+      );
+    }
+    if (groups.some((group) => group.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`Two --group are named "${name}": each group needs its own name`);
+    }
+    const key = `g${groups.length + 1}`;
+    groups.push({ key, name, threshold });
+    for (const member of list) members.push({ ...parseSigner(member, '--group member'), group: key });
+  }
+  return { groups, members };
+}
+
+/**
+ * Split a group's members on commas, but not on a comma inside double quotes
+ * or angle brackets: `"Doe, Jane" <jane@example.com>` is one member, as it is
+ * one `--signer`.
+ */
+function splitMembers(raw: string, group: string): string[] {
+  const members: string[] = [];
+  let current = '';
+  let quoted = false;
+  let angled = false;
+  for (const char of raw) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === '<') angled = true;
+    else if (!quoted && char === '>') angled = false;
+    if (char === ',' && !quoted && !angled) {
+      members.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  if (quoted) {
+    throw new Error(
+      `Invalid --group "${group}": the member ${current.trim()} has a double quote that is never closed`,
+    );
+  }
+  members.push(current);
+  return members.filter((member) => member.trim() !== '');
+}
+
+/**
+ * The first signer listed twice, or null. The server takes each person once
+ * per request, so nobody can be in two groups, or in a group and outside it.
+ * Compared as the server compares: a DID as written, an email address trimmed
+ * and without regard to case.
+ */
+export function repeatedSigner(signers: ParsedSigner[]): string | null {
+  const seen = new Set<string>();
+  for (const signer of signers) {
+    const id = signer.signerDid || signer.signerEmail?.trim().toLowerCase();
+    if (!id) continue;
+    if (seen.has(id)) return id;
+    seen.add(id);
+  }
+  return null;
+}
+
+/** What `remind` says for each result the server gives. An unknown result is printed as it came. */
+const REMIND_RESULT_TEXT: Record<string, string> = {
+  reminded: 'reminder sent',
+  not_waiting: 'not waiting to sign (signed, declined, not asked yet, or not a signer)',
+  too_soon: 'not reminded: notified or reminded too recently',
+  signer_limit: 'not reminded: this signer has had every reminder for this request',
+  envelope_limit: 'not reminded: this request has had every reminder it gets today',
+  no_email: 'not reminded: no email address on file, and a reminder is an email',
+  embedded_only: 'not reminded: reached through an embedded link only, so no email is sent',
+  failed: 'the reminder could not be sent',
+};
+
+/** The lines `remind` prints. `envelope`, when it could be read, turns signer ids into names. */
+export function formatRemind(result: RemindResult, envelope?: Envelope): string[] {
+  const lines = [
+    result.reminded === 0
+      ? 'No reminder was sent.'
+      : `Reminded ${result.reminded} signer${result.reminded === 1 ? '' : 's'} by email.`,
+  ];
+  for (const entry of result.signers) {
+    const signer = envelope?.signers?.find((s) => s.id === entry.signerId);
+    const who = signer ? signerLabel(signer) : entry.signerId;
+    lines.push(`  ${who}: ${REMIND_RESULT_TEXT[entry.result] ?? entry.result}`);
+  }
+  return lines.map(printable);
 }
 
 export function isPdf(bytes: Uint8Array): boolean {
@@ -137,14 +321,58 @@ export function formatEnvelope(envelope: Envelope): string[] {
     for (const s of envelope.signers) {
       const when = s.signedAt ?? s.rejectedAt;
       const role = s.role && s.role !== 'signer' ? ` [${s.role}]` : '';
-      lines.push(`    ${s.status.padEnd(8)} ${signerLabel(s)}${role}${when ? `  ${when}` : ''}`);
+      const group = envelope.groups?.find((g) => g.id === s.groupId);
+      const member = group ? ` [group: ${group.name}]` : '';
+      const embedded = s.deliverBy === 'embedded' ? ' [embedded link only]' : '';
+      lines.push(
+        `    ${s.status.padEnd(8)} ${signerLabel(s)}${role}${member}${embedded}${when ? `  ${when}` : ''}`,
+      );
     }
   }
-  return lines;
+  if (envelope.groups?.length) {
+    lines.push('  Signer groups:');
+    for (const g of envelope.groups) {
+      const state =
+        g.status === 'met'
+          ? 'reached'
+          : g.status === 'failed'
+            ? 'can no longer be reached: this request cannot complete'
+            : 'open';
+      lines.push(`    ${g.name}: ${g.threshold} of ${g.size} required; ${g.signed} signed (${state})`);
+    }
+  }
+  // Titles, names and group names are whatever the sender typed: nothing in
+  // them may move the cursor, recolour the terminal or reverse the reading.
+  return lines.map(printable);
 }
 
 export function formatEnvelopeRow(envelope: Envelope): string {
   return `${envelope.id}  ${envelope.status.padEnd(10)}  ${envelope.createdAt ?? ''}  ${envelope.title}`;
+}
+
+export function formatTemplateRow(template: TemplateSummary): string {
+  return printable(`${template.id}  ${template.status.padEnd(8)}  ${template.createdAt ?? ''}  ${template.name}`);
+}
+
+export function formatTemplate(template: Template): string[] {
+  const lines = [
+    `Template ${template.id}`,
+    `  Name:     ${template.name}`,
+    `  Status:   ${template.status}`,
+    `  Document: ${template.documentId}`,
+    `  Order:    ${template.signingOrder}`,
+  ];
+  if (template.description) lines.push(`  Description: ${template.description}`);
+  if (template.defaultExpiryDays) lines.push(`  Expires:  ${template.defaultExpiryDays} days after it is sent`);
+  if (template.defaultMessage) lines.push(`  Message:  ${template.defaultMessage}`);
+  lines.push('  Roles:');
+  for (const role of template.roles) {
+    const fields = template.fields.filter((field) => field.roleKey === role.key).length;
+    const kind = role.role !== 'signer' ? ` [${role.role}]` : '';
+    const step = template.signingOrder === 'sequential' ? `  step ${role.stepOrder}` : '';
+    lines.push(`    ${role.key}  ${role.name}${kind}${step}  ${fields} ${fields === 1 ? 'field' : 'fields'}`);
+  }
+  return lines.map(printable);
 }
 
 export function formatAuditEvent(event: AuditEvent): string {
@@ -154,7 +382,11 @@ export function formatAuditEvent(event: AuditEvent): string {
 
 export function formatVerification(v: VerificationResult): string[] {
   const lines = [
-    v.verified ? 'Verified: every signer signed and every signature checks.' : 'NOT verified.',
+    !v.verified
+      ? 'NOT verified.'
+      : v.groups?.length
+        ? 'Verified: every signer outside a group signed, every signer group reached its threshold, and every signature checks.'
+        : 'Verified: every signer signed and every signature checks.',
     `  Envelope:    ${v.signingRequestBundleId}`,
   ];
   if (v.title) lines.push(`  Title:       ${v.title}`);
@@ -168,7 +400,61 @@ export function formatVerification(v: VerificationResult): string[] {
         : s.signatureValid
           ? 'signature valid'
           : `signature INVALID${s.signatureFailure ? ` (${s.signatureFailure})` : ''}`;
-    lines.push(`  ${s.status.padEnd(8)} ${signerLabel(s)} [${s.role}] — ${check}`);
+    const group = s.group ? ` [group: ${s.group}]` : '';
+    lines.push(`  ${s.status.padEnd(8)} ${signerLabel(s)} [${s.role}]${group} — ${check}`);
+    // Never listed as if BKey, a mailbox or a key had identified them.
+    if (s.assurance === 'embedded_sender_vouched') {
+      lines.push(`           ${s.identityStatement ?? 'Identified by the sender, not by BKey'}`);
+    }
   }
-  return lines;
+  for (const g of v.groups ?? []) lines.push(`  Group ${g.name}: ${g.summary}`);
+  // Every string here is the sender's or a signer's: the title, the names,
+  // the group names, and the sender's name inside the identity statement.
+  return lines.map(printable);
+}
+
+/** What `writeFileAtomic` does to the disk. Replaced in tests. */
+export interface AtomicWriteIo {
+  write: (path: string, bytes: Uint8Array, options: { flag: 'wx' }) => void;
+  link: (from: string, to: string) => void;
+}
+
+/**
+ * Write a whole file or none of it: the bytes go to a new file in the
+ * target's folder, which then takes the target's name in one step. Without
+ * `force` an existing target is left as it is and the error's code is
+ * `EEXIST`.
+ *
+ * The temporary name is short and does not grow with the target's, so a
+ * target with the longest name the disk allows can still be written.
+ */
+export function writeFileAtomic(
+  target: string,
+  bytes: Uint8Array,
+  force: boolean,
+  io: AtomicWriteIo = { write: writeFileSync, link: linkSync },
+): void {
+  const temp = join(dirname(target), `.bkey-${randomBytes(4).toString('hex')}.tmp`);
+  try {
+    // Inside the try: a write that fails partway leaves no temporary file.
+    io.write(temp, bytes, { flag: 'wx' });
+    if (force) return renameSync(temp, target);
+    try {
+      // A link fails if the name is taken, where a rename would replace it.
+      io.link(temp, target);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw error;
+      // No hard links here (exFAT, FAT32, some network mounts). Make the
+      // target itself, only if the name is free, and leave no part of it
+      // behind if the write fails.
+      try {
+        io.write(target, bytes, { flag: 'wx' });
+      } catch (failed) {
+        if ((failed as NodeJS.ErrnoException).code !== 'EEXIST') rmSync(target, { force: true });
+        throw failed;
+      }
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
 }
