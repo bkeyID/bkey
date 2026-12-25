@@ -14,6 +14,7 @@ import type {
   Envelope,
   ListEnvelopesParams,
   Placement,
+  RemindResult,
   SendForSignatureInput,
   SendForSignatureResult,
   SignerInput,
@@ -542,6 +543,32 @@ export class DocSigningClient {
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
     });
+  }
+
+  /**
+   * Ask the signers who have not answered again, by email. Only the envelope's
+   * owner may, and only while it is out for signature (`active`); the token
+   * needs `docsign:send`. Pass `signerId` to remind one signer, or nothing to
+   * remind everyone who is waiting.
+   * `POST /v1/doc-signing/envelopes/:id/remind`
+   *
+   * Resolves whenever the envelope could be reminded at all, also when nobody
+   * was: `reminded` is the count and `signers` says why for each one (see
+   * `RemindSignerResult`). The server limits reminders per signer and per
+   * envelope; those show up as results, not as errors.
+   */
+  async remind(
+    id: string,
+    opts: DocSigningWriteOptions & { signerId?: string } = {},
+  ): Promise<RemindResult> {
+    return (await this.request('POST', `/envelopes/${encodeURIComponent(id)}/remind`, {
+      // The route's body is optional: none reminds every waiting signer.
+      body: opts.signerId === undefined ? undefined : { signerId: opts.signerId },
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as RemindResult;
   }
 
   /**

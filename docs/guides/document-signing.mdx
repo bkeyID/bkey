@@ -65,10 +65,11 @@ Every command takes `--json` and exits non-zero on failure.
 
 | Command | What it does |
 |---------|--------------|
-| `bkey docsign send <file> --signer <email-or-did>…` | Upload and send. `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait [--timeout <s>]`, `--idempotency-key`. |
+| `bkey docsign send <file> --signer <email-or-did>…` | Upload and send. `--title`, `--message`, `--expires-in-days`, `--sequential`, `--wait [--timeout <s>]`, `--idempotency-key`. `--group "<name>:<threshold>:<signer>,<signer>,…"` declares a signer group (see below). |
 | `bkey docsign status <id>` | The request and who has signed. |
 | `bkey docsign list [--status <s>] [--limit <n>]` | Your requests, newest first. |
 | `bkey docsign void <id> [--reason <text>]` | Cancel a request that is not completed. |
+| `bkey docsign remind <id> [--signer-id <id>]` | Email a reminder to the signers who have not answered, or to one of them. |
 | `bkey docsign audit <id>` | The audit trail, oldest first. |
 | `bkey docsign download <id> [-o file.pdf]` | The PDF as uploaded. |
 | `bkey docsign verify <id> [--file signed.pdf]` | Public check; needs no login. |
@@ -93,7 +94,7 @@ draft ──send──▶ active ──all signed──▶ finalizing ──▶ 
 4. **Sign.** Each signer approves on their phone. A signer's status goes `pending` → `notified` → `signed` or `rejected`. With `signingOrder: 'sequential'`, the next step is asked only when the one before it has signed.
 5. **Complete.** BKey stamps the signatures into a signed copy, records its hash, and emails it to the owner and to signers named by email.
 
-`sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed.
+`sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed. `remind(id)` emails the signers who have not answered again (`remind(id, { signerId })` for one) and resolves with what happened for each: `reminded`, `not_waiting`, `too_soon`, `signer_limit`, `envelope_limit`, `no_email`, `embedded_only` or `failed`. A signer gets three reminders per request in all, automatic ones included, and is left alone for a day after any notice.
 
 ### Where signatures go
 
@@ -167,7 +168,7 @@ A request that is not completed yet answers `not_found`.
 | List | Newest 100 at most per call; no cursor yet |
 | Public verify | 30 requests a minute per caller |
 | Idempotency key | 1–128 printable ASCII characters |
-| Reminders | Up to 3 per signer, sent automatically |
+| Reminders | Up to 3 per signer, sent automatically or asked for with `remind` |
 
 ## What is coming
 
@@ -179,5 +180,5 @@ These are not available yet. Names are fixed so today's code keeps working when 
 - **Fillable fields.**
 - **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
 - **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.
-- **Signer groups: "any 2 of these 3".** The SDK already sends them: `groups: [{ key: 'board', name: 'Board', threshold: 2 }]` on `createEnvelope` or `sendForSignature`, and `group: 'board'` on each member. The request completes when every signer outside a group has signed and every group has reached its threshold; a member who had not answered by then is `not_needed`. Read `envelope.groups` for each group's count and `status` (`open`, `met`, `failed`). A group that can no longer reach its threshold leaves the request `active` and never completed: `waitForCompletion` rejects with `reason: 'group_threshold_unreachable'`. Until the server has the feature on, a request with a group is refused (`quorum_disabled`).
+- **Signer groups: "any 2 of these 3".** The SDK already sends them: `groups: [{ key: 'board', name: 'Board', threshold: 2 }]` on `createEnvelope` or `sendForSignature`, and `group: 'board'` on each member. The request completes when every signer outside a group has signed and every group has reached its threshold; a member who had not answered by then is `not_needed`. Read `envelope.groups` for each group's count and `status` (`open`, `met`, `failed`). A group that can no longer reach its threshold leaves the request `active` and never completed: `waitForCompletion` rejects with `reason: 'group_threshold_unreachable'`. Until the server has the feature on, a request with a group is refused (`quorum_disabled`). From the CLI: `bkey docsign send board.pdf --group "Board:2:ada@example.com,ben@example.com,cy@example.com"` (repeatable; at most 5 groups of 2 to 20 members; a person is listed once; with `--sequential` the groups come after the `--signer` signers, each group one step).
 - **Embedded signing** inside your own site. The SDK already has it: mark a signer `deliverBy: 'embedded'` so BKey sends them no email, then call `createEmbeddedLink(envelopeId, signerId, { returnUrl })` and send their browser to `url` (a top-level navigation; the page cannot be framed). It needs an OAuth client token with the scope `docsign:embed` (`DOCSIGN_EMBED_SCOPE`) and is off unless enabled (`embedded_signing_disabled`). Two things to know before using it. **You vouch for the signer:** the signature is recorded, in the proof and on the check page, as "Identified by &lt;your name&gt;, not by BKey", never as an email-link or app signature. **The return URL proves nothing:** anyone can open it, so learn the outcome from the `signer.signed` / `signer.rejected` webhook or by reading the request. Each call makes a new link and ends the last one; never log or cache it.

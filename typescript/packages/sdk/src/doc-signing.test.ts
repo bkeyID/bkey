@@ -994,6 +994,58 @@ describe('docSigning signer groups', () => {
   });
 });
 
+describe('docSigning.remind', () => {
+  const SIGNER = '9b2d6c1e-5f4a-4c3b-8a7d-6e5f4a3b2c1d';
+  const answer = {
+    envelopeId: ID,
+    reminded: 1,
+    signers: [
+      { signerId: SIGNER, result: 'reminded' },
+      { signerId: 's2', result: 'not_waiting' },
+      { signerId: 's3', result: 'too_soon' },
+    ],
+  };
+
+  it('posts to the remind route with the bearer and no body, and returns each signer\'s result', async () => {
+    const mock = stubFetch(json(answer));
+    const result = await client().docSigning.remind(ID);
+    expect(result).toEqual(answer);
+    const [call] = calls(mock);
+    expect(call.method).toBe('POST');
+    expect(call.url).toBe(`${API}/v1/doc-signing/envelopes/${ID}/remind`);
+    expect(call.headers.Authorization).toBe('Bearer tok');
+    expect(call.headers['X-Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+    // No body and no content type: the route reads that as "everyone waiting".
+    expect(call.body).toBeUndefined();
+    expect(call.headers['Content-Type']).toBeUndefined();
+  });
+
+  it('sends only signerId to remind one signer, passes the caller\'s key, and encodes the id', async () => {
+    const mock = stubFetch(json({ envelopeId: ID, reminded: 0, signers: [{ signerId: SIGNER, result: 'signer_limit' }] }));
+    const result = await client().docSigning.remind('a/b', { signerId: SIGNER, idempotencyKey: 'k1' });
+    expect(result.reminded).toBe(0);
+    expect(result.signers).toEqual([{ signerId: SIGNER, result: 'signer_limit' }]);
+    const [call] = calls(mock);
+    expect(call.url).toBe(`${API}/v1/doc-signing/envelopes/a%2Fb/remind`);
+    expect(call.body).toEqual({ signerId: SIGNER });
+    expect(call.headers['X-Idempotency-Key']).toBe('k1');
+  });
+
+  it('surfaces each refusal as the API sent it', async () => {
+    const refusals: [number, string, string | undefined, boolean][] = [
+      [404, 'not_found', undefined, false],
+      [404, 'not_found', 'signer_not_found', false],
+      [403, 'permission_denied', undefined, false],
+      [412, 'failed_precondition', 'envelope_not_active', false],
+      [429, 'resource_exhausted', undefined, true],
+    ];
+    for (const [status, code, reason, retryable] of refusals) {
+      stubFetch(apiError(status, code, 'doc-signing: refused', reason));
+      await expect(client().docSigning.remind(ID)).rejects.toMatchObject({ status, code, reason, retryable });
+    }
+  });
+});
+
 describe('docSigning embedded signing', () => {
   const SIGNER = '9a1b2c3d-4e5f-4a6b-8c7d-0e1f2a3b4c5d';
   const link = {

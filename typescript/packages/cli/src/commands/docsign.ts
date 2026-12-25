@@ -26,12 +26,15 @@ import {
   formatAuditEvent,
   formatEnvelope,
   formatEnvelopeRow,
+  formatRemind,
   formatVerification,
   isPdf,
   isUuid,
   matchFingerprint,
+  parseGroups,
   parseSigner,
   publicApiUrl,
+  repeatedSigner,
   safePdfName,
   sha256Hex,
 } from '../lib/docsign.js';
@@ -244,6 +247,12 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         (value: string, all: string[]) => [...all, value],
         [] as string[],
       )
+      .option(
+        '--group <name:threshold:signers>',
+        'A signer group, any <threshold> of whose members must sign: "Board:2:ada@example.com,ben@example.com,cy@example.com". Members are written as for --signer, separated by commas. Repeatable (at most 5 groups of 2 to 20 members); a person is listed once. With --sequential, groups come after the --signer signers, each group one step.',
+        (value: string, all: string[]) => [...all, value],
+        [] as string[],
+      )
       .option('--title <text>', 'Title shown to signers (default: the file name)')
       .option(
         '--message <text>',
@@ -259,6 +268,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       file: string,
       opts: CommonOpts & {
         signer: string[];
+        group: string[];
         title?: string;
         message?: string;
         expiresInDays?: number;
@@ -268,10 +278,23 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         timeout?: number;
       },
     ) => {
-      if (opts.signer.length === 0) throw new Error('At least one --signer is required');
-      const signers = opts.signer.map(parseSigner).map((s, i) =>
-        opts.sequential ? { ...s, stepOrder: i + 1 } : s,
-      );
+      if (opts.signer.length === 0 && opts.group.length === 0) {
+        throw new Error('At least one --signer or --group is required');
+      }
+      const { groups, members } = parseGroups(opts.group);
+      const alone = opts.signer.map((value) => parseSigner(value));
+      // With a group the steps are left to the SDK, which gives a group one
+      // step whatever its size; without one they are the order given.
+      const signers =
+        groups.length > 0
+          ? [...alone, ...members]
+          : alone.map((s, i) => (opts.sequential ? { ...s, stepOrder: i + 1 } : s));
+      const twice = groups.length > 0 ? repeatedSigner(signers) : null;
+      if (twice) {
+        throw new Error(
+          `${twice} is listed more than once: a person signs once, and cannot be in two groups or in a group and outside it`,
+        );
+      }
       const path = resolve(file);
       if (!existsSync(path)) throw new Error(`No such file: ${file}`);
       const bytes = readFileSync(path);
@@ -286,6 +309,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           description: opts.message,
           signingOrder: opts.sequential ? 'sequential' : undefined,
           signers,
+          ...(groups.length > 0 ? { groups } : {}),
           expiresInDays: opts.expiresInDays,
         },
         { idempotencyKey: opts.idempotencyKey },
@@ -400,6 +424,27 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       await deps.api(principal(opts)).void(id, { reason: opts.reason });
       if (opts.json) return printJson({ id, voided: true });
       out(`Voided ${id}. Signers can no longer sign it.`);
+    }),
+  );
+
+  // ── remind ─────────────────────────────────────────────────────────
+
+  withCommon(
+    command
+      .command('remind <id>')
+      .description(
+        'Email a reminder to the signers who have not answered. Only for a request you sent that is still out for signature; the server limits how often a signer is reminded.',
+      )
+      .option('--signer-id <id>', 'Remind this signer only (an id from `status --json`)'),
+  ).action(
+    run(async (id: string, opts: CommonOpts & { signerId?: string }) => {
+      const api = deps.api(principal(opts));
+      const result = await api.remind(id, { signerId: opts.signerId });
+      if (opts.json) return printJson(result);
+      // Only to print names instead of ids: the reminders are already sent,
+      // so a failure to read the request is not a failure of this command.
+      const envelope = await api.get(id).catch(() => undefined);
+      for (const line of formatRemind(result, envelope)) out(line);
     }),
   );
 
