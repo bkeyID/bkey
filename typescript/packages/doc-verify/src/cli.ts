@@ -17,6 +17,10 @@ Makes no request unless --online is given.
 Options:
   --original <pdf>  The document as it was before signing. Needed for "valid":
                     the signers signed that file's SHA-256.
+  --signer <did>    A DID you expect to have signed, got from the signer and not
+                    from this file. May be given more than once. Every one
+                    must have signed, and nobody else may have: otherwise the
+                    answer is not "valid".
   --online          Look up DIDs that are not named after their key, and fetch
                     BKey's public keys for signers who hold no key (an email
                     link, or a link from the sender), over HTTPS.
@@ -73,6 +77,7 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
       allowPositionals: true,
       options: {
         original: { type: 'string' },
+        signer: { type: 'string', multiple: true },
         online: { type: 'boolean', default: false },
         'api-url': { type: 'string' },
         json: { type: 'boolean', default: false },
@@ -94,6 +99,11 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
     io.err(USAGE);
     return 64;
   }
+  if (values.signer?.some((did) => !/^did:[a-z0-9]+:\S+$/.test(did))) {
+    io.err('--signer takes a DID, such as did:bkey:z6Mk...');
+    io.err(USAGE);
+    return 64;
+  }
   const path = positionals[0]!;
   const fail = (message: string) => {
     if (values.json) io.out(jsonLine({ file: path, error: message }));
@@ -101,7 +111,7 @@ export async function main(argv: string[], io: CliIo = nodeIo): Promise<number> 
     return 64;
   };
 
-  const options: VerifyOptions = {};
+  const options: VerifyOptions = values.signer ? { expectedSigners: values.signer } : {};
   let pdf: Uint8Array | 'too_large';
   try {
     pdf = await io.readFile(path, DEFAULT_MAX_PDF_BYTES);

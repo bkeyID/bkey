@@ -117,7 +117,8 @@ describe('a signer the sender vouched for', () => {
   it('says so in the text, under the answer and beside the name, and never calls it an email link or a key', async () => {
     const withKey = signerEntry({ documentHash, signerId: 'with-key' });
     const lines = formatResult(await check([withKey, embedded(jws(record()))]), 'lease-signed.pdf');
-    expect(lines[0]).toBe('lease-signed.pdf: VALID');
+    expect(lines[0]).toBe("lease-signed.pdf: VALID for these keys and BKey's records");
+    expect(lines[2]).toMatch(/^ {2}Not confirmed: that BKey issued this file, or who holds each key\./);
     expect(lines[1]).toBe('  1 of the 2 signers was identified by the sender, not by BKey.');
     expect(lines).toContain('  2. Ben Typed (identified by Olive Owner, not by BKey): valid');
     const at = lines.indexOf('  2. Ben Typed (identified by Olive Owner, not by BKey): valid');

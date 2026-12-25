@@ -8,6 +8,11 @@ Every PDF completed through BKey carries an attached file,
 they signed, and their public key. This package reads that proof out of the PDF
 and checks it.
 
+What that shows is that the keys in the file signed this document. It does not
+show that BKey issued the file, or that a key is held by the person you
+expect: see [What `valid` does not mean](#what-valid-does-not-mean) before
+relying on it.
+
 ## Run it
 
 ```bash
@@ -25,6 +30,10 @@ makes no request.
 | 1 | `invalid` |
 | 2 | `unverifiable` |
 | 64 | Bad usage, or a file that cannot be read |
+
+`--signer <did>` names a DID you expect to have signed, one you got from the
+signer and not from this file; give it once for each signer. With it, the
+answer is `valid` only if every DID named signed and nobody else did.
 
 `--json` prints one JSON object instead. `--online` looks up what the file
 alone cannot settle (see [Using the network](#using-the-network-when-you-choose-to));
@@ -66,18 +75,22 @@ signer. The overall status is `invalid` if anything is, otherwise
 
 For every signer in the proof:
 
-1. **They signed.** Their Ed25519 or secp256k1 signature verifies over the
+1. **A key signed.** An Ed25519 or secp256k1 signature verifies over the
    signed text with the public key in the proof.
-2. **They signed this request.** The signed text is a document signing request
-   addressed to their DID, and it names the request's details by hash.
+2. **It signed this request.** The signed text is a document signing request
+   addressed to the signer's DID, and it names the request's details by hash.
 3. **The request is for this document.** Those details name this envelope and
    the SHA-256 of the document.
-4. **The key is theirs.** The key is the one their DID is named after
-   (`did:bkey:<key>`, `did:key:<key>`), which needs nobody's word. If the DID
-   is named after another key, the answer is `unverifiable` unless you pass a
+4. **The key is the one the DID is named after** (`did:bkey:<key>`,
+   `did:key:<key>`). That ties the key to the DID's spelling and to nothing
+   else: anyone can make a key and name a DID after it. If the DID is named
+   after another key, the answer is `unverifiable` unless you pass a
    `resolveDid` and the DID's document lists the key today.
-5. **The answers are theirs.** If they filled in boxes, the answers shown hash,
-   with their salt, to the hash inside the request they signed.
+5. **The answers are the ones signed.** If boxes were filled in, the answers
+   shown hash, with their salt, to the hash inside the signed request.
+6. **If you named the signers** (`expectedSigners`, `--signer`): every DID you
+   named has a signature that checks, and no signer has a DID you did not
+   name.
 
 And for the document: the **original you supplied** has the SHA-256 that the
 proof and every signer's request name.
@@ -92,8 +105,25 @@ proof and every signer's request name.
   Without `original` the result is `unverifiable` (`original_not_supplied`),
   even when every signature is good. With it, what is tied to the signatures is
   the original. Read that file.
+- **Not that BKey issued the file, and not that the signer is who you
+  expect.** Anyone can take a PDF, change it, make a new key, name a DID after
+  it (`did:bkey:<their key>`) and write a whole proof under that DID. Checked
+  with the changed PDF as the original, that file is `valid`: every check
+  above passes, because a key did sign it. Nothing here tells that file from
+  one BKey issued. The text output says so under `VALID`, and
+  `result.notChecked` has `issued_by_bkey`. To close it, do one of:
+  - Get each signer's DID from the signer, by some way other than this file,
+    and pass it: `--signer <did>` (once for each), or `expectedSigners` in
+    code. A file signed by any other DID is then not `valid`
+    (`signer_not_expected`, `expected_signer_missing`).
+  - Check the file at bkey.id, for as long as BKey is there to ask. That is
+    BKey's word, which is what this package is for not needing.
+
+  This package does not read the seal BKey puts on the PDF, which is what
+  could show the file is BKey's without asking BKey.
 - **Not who the signer is.** A signature shows that the holder of a key signed.
-  Nothing in the proof ties the key to a legal name.
+  Nothing in the proof ties the key to a legal name. With `--signer`, who
+  holds the DID rests on where you got the DID.
 - **Not that the key is still theirs.** A DID named after its key says nothing
   about whether that key was later replaced or revoked.
 - **Not that everyone signed.** The proof lists the people who signed, not the
@@ -105,6 +135,28 @@ proof and every signer's request name.
 - **Not the stamps** drawn on the pages.
 
 `result.notChecked` lists these, as they apply to the file at hand, every time.
+
+## Naming the signers you expect
+
+```ts
+const result = await verifyPdf(pdf, {
+  original,
+  expectedSigners: ['did:bkey:z6Mk…'], // from the signer, not from the file
+});
+```
+
+- Every DID named must have a signature that checks. One no signer has makes
+  the result `invalid` (`expected_signer_missing`).
+- A signer whose DID is not named is `unverifiable` (`signer_not_expected`),
+  and so is the result. A signer with no DID (an email link, or a link from
+  the sender) can never be named, so a file with one is not `valid` under
+  `expectedSigners`.
+- DIDs are compared letter for letter. An empty list expects nobody.
+- Signer groups are counted exactly as without it. A member of a group counts
+  as having signed only if the group counted their signature; a member who
+  did not sign, or whose seat could not be confirmed, is missing if you named
+  them. A member who signed and was not named is `signer_not_expected`, so
+  name the members who signed, not the whole group.
 
 ## Signer groups: any M of these N
 

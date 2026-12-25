@@ -60,9 +60,9 @@ function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[]
   const lines = [`  ${signer.index + 1}. ${who}: ${verdict(signer)}`];
   if (signer.detail) lines.push(`     ${signer.detail}`);
   if (signer.keyBinding === 'self_certifying') {
-    lines.push('     Their own key signed; the DID is named after that key.');
+    lines.push('     A key signed; the DID is named after that key.');
   } else if (signer.keyBinding === 'resolved') {
-    lines.push("     Their own key signed; the DID's document, as looked up, lists that key.");
+    lines.push("     A key signed; the DID's document, as looked up, lists that key.");
   } else if (signer.assurance === 'email_link' && signer.status === 'valid') {
     lines.push("     BKey's signed record of the signing checks. This signer has no key of their own.");
   }
@@ -78,19 +78,35 @@ function signerLines(signer: SignerResult, groups: GroupResult[] = []): string[]
   return lines;
 }
 
+/** What a valid answer is valid for, said on the first line. */
+function boundTo(result: VerifyResult): string {
+  if (result.status !== 'valid') return '';
+  if (result.expectedSigners) return ', signed by the DIDs you named';
+  if (!result.signers.some((s) => s.keyBinding !== null)) return '';
+  return result.signers.every((s) => s.keyBinding !== null) ? ' for these keys' : " for these keys and BKey's records";
+}
+
+const NOT_CONFIRMED = {
+  keys: 'Not confirmed: that BKey issued this file, or who holds each key. Compare each DID with one the signer gave you, or pass --signer.',
+  named: 'Every signer is one you named, and each DID you named signed. Not confirmed: that BKey issued this file, or who holds each DID; that rests on where you got the DID.',
+} as const;
+
 /**
  * A result as lines of plain text, for a terminal. The first line is the
  * overall answer; the last section is what was not checked. Every line goes
  * through `printable`.
  */
 export function formatResult(result: VerifyResult, name = 'This PDF'): string[] {
-  const lines = [`${name}: ${WORD[result.status]}${result.reason ? ` (${result.reason})` : ''}`];
+  const lines = [`${name}: ${WORD[result.status]}${result.reason ? ` (${result.reason})` : ''}${boundTo(result)}`];
   if (result.detail) lines.push(`  ${result.detail}`);
   const vouched = result.signers.filter(vouchedFor).length;
   if (vouched > 0) {
     // Under the answer itself, so "VALID" is never read without it.
     lines.push(`  ${vouched} of the ${result.signers.length} ${result.signers.length === 1 ? 'signer' : 'signers'} ${vouched === 1 ? 'was' : 'were'} identified by the sender, not by BKey.`);
   }
+  // Under the answer itself, so "VALID" is never read as more than was checked.
+  if (result.expectedSigners && result.status === 'valid') lines.push(`  ${NOT_CONFIRMED.named}`);
+  else if (boundTo(result) !== '') lines.push(`  ${NOT_CONFIRMED.keys}`);
   if (result.proof) {
     lines.push(
       '',

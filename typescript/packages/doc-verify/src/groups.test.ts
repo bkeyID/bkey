@@ -101,6 +101,28 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe('expected signers and a signer group', () => {
+  const dids = (...ids: string[]) => ({ expectedSigners: ids.map(didOf) });
+
+  it('is valid when the members who signed and every other signer are named; the group is counted as ever', async () => {
+    const result = await check(signed, all.groups, dids(ADA, BEN, DEE));
+    expect(brief(result)).toEqual(['valid', undefined, ['valid:-', 'valid:-', 'valid:-']]);
+    expect(result.groups).toEqual((await check(signed, all.groups)).groups);
+  });
+
+  it('does not count a member who did not sign, though the group names them and is met without them', async () => {
+    const result = await check(signed, all.groups, dids(ADA, BEN, CY, DEE));
+    expect(brief(result)).toEqual(['invalid', 'expected_signer_missing', ['valid:-', 'valid:-', 'valid:-']]);
+    expect(result.groups![0]).toMatchObject({ status: 'valid', signed: [ADA, BEN] });
+  });
+
+  it('reports a member who signed and was not named, and leaves the group valid', async () => {
+    const result = await check(signed, all.groups, dids(ADA, DEE));
+    expect(brief(result)).toEqual(['unverifiable', 'signer_not_expected', ['valid:-', 'unverifiable:signer_not_expected', 'valid:-']]);
+    expect(result.groups![0]).toMatchObject({ status: 'valid', met: true, signed: [ADA, BEN] });
+  });
+});
+
 describe("the server's vector: 2 of 3 required, 2 signed, one not needed", () => {
   it('is valid, and reports the group from the signatures it counted', async () => {
     const result = await check(signed, all.groups);
@@ -663,6 +685,12 @@ describe('a group member who signed from an email link', () => {
       expect(brief(result)).toEqual(['valid', undefined, ['valid:-', 'valid:-', 'valid:-', 'valid:-']]);
       expect(result.groups![0]).toMatchObject({ status: 'valid', met: true, signed: [ADA, CY], notCounted: [BEN], seatUnconfirmed: [BEN] });
       expect(result.notChecked.map((c) => c.code)).toContain('group_seat_address');
+      // Naming Ben's DID as expected does not make his signature count: the group did not count it.
+      const named = await check([signs(ADA, mixed), signs(BEN, mixed), signs(CY, mixed), dee], [{ ...mixed, signed: [ADA, BEN, CY], notSigned: [] }], {
+        expectedSigners: [ADA, BEN, CY, DEE].map(didOf),
+      });
+      expect(brief(named)).toEqual(['unverifiable', 'expected_signer_missing', ['valid:-', 'valid:-', 'valid:-', 'valid:-']]);
+      expect(named.detail).toContain(didOf(BEN));
     });
 
     it('is the same for a stranger with a key, and an unsigned record beside the signature changes nothing', async () => {

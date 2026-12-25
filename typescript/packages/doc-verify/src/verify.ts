@@ -59,8 +59,12 @@ const ALWAYS_NOT_CHECKED: CheckNote[] = [
     text: "Any certificate signature on the PDF file itself (a PAdES seal). This package does not read it.",
   },
   {
+    code: 'issued_by_bkey',
+    text: "That BKey issued this file. Anyone can make a key, name a DID after it and write a proof under it that passes every check here; what would show the file is BKey's is the seal on the PDF, which this package does not read.",
+  },
+  {
     code: 'signer_identity',
-    text: 'Who a signer is. A valid signature shows that the holder of a key signed; nothing in the proof ties that key to a legal name.',
+    text: 'Who a signer is. A valid signature shows that the holder of a key signed; nothing in the proof ties that key to a legal name, or to the person you expect. Compare each DID with one the signer gave you, or pass expectedSigners (--signer).',
   },
   {
     code: 'everyone_signed',
@@ -534,6 +538,53 @@ async function checkSigner(
   return { ...base, status: 'valid', keyBinding: bound.how, fields: checked.fields };
 }
 
+/**
+ * Hold the signers to the DIDs the caller expects (`expectedSigners`). The
+ * signers and groups are settled first and are not changed by this: a group
+ * is counted exactly as it would be without it. A DID that is a member of a
+ * group is present only if the group counted their signature.
+ */
+function holdToExpected(
+  signers: SignerResult[],
+  groups: GroupResult[],
+  expectedSigners: readonly string[] | undefined,
+): { signers: SignerResult[]; missing?: Finding; expected?: string[] } {
+  if (!Array.isArray(expectedSigners)) return { signers };
+  const expected = [...new Set(expectedSigners.filter((did): did is string => typeof did === 'string'))];
+  const counted = (s: SignerResult) =>
+    s.status === 'valid' &&
+    (s.groupId === undefined || groups.some((g) => g.groupId === s.groupId && g.signed.includes(s.signerId)));
+  const absent = expected.filter((did) => !signers.some((s) => s.signerDid === did && counted(s)));
+  // Named by an entry that did not check or was not counted: not shown to
+  // have signed, and not shown to be missing either.
+  const named = absent.every((did) => signers.some((s) => s.signerDid === did));
+  const missing =
+    absent.length === 0
+      ? undefined
+      : finding(
+          named ? 'unverifiable' : 'invalid',
+          'expected_signer_missing',
+          named
+            ? `No signature that counts here is by ${absent.map(shown).join(', ')}: the signer with that DID did not check, or was not counted in their signer group.`
+            : `No signer in this file is ${absent.map(shown).join(', ')}, which you expected to have signed.`,
+        );
+  const held = signers.map((s) =>
+    s.status !== 'valid' || (s.signerDid !== null && expected.includes(s.signerDid))
+      ? s
+      : {
+          ...s,
+          ...finding(
+            'unverifiable',
+            'signer_not_expected',
+            s.signerDid === null
+              ? 'The record of this signing checks, but this signer has no DID, so they are not one of the DIDs you expected.'
+              : 'The signature checks, but this DID is not one you expected. Anyone can make a key, name a DID after it and sign with it.',
+          ),
+        },
+  );
+  return { signers: held, missing, expected };
+}
+
 /** The result for a file or proof that could not be checked at all. */
 export function failed(status: Status, reason: ReasonCode, detail: string): VerifyResult {
   return {
@@ -676,10 +727,10 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
   // Also with no group stated: a signer who signed as a member of one is
   // then a signer whose group the proof does not account for.
   const binding = bindSignersToGroups(statedGroups, entries, checkedSigners, records);
-  const signers = binding.signers;
   const groups: GroupResult[] = settleGroups(statedGroups, binding, entries, records);
+  const { signers, missing, expected } = holdToExpected(binding.signers, groups, options.expectedSigners);
 
-  const all: Finding[] = [...signers, ...groups, document];
+  const all: Finding[] = [...signers, ...groups, document, ...(missing ? [missing] : [])];
   // A proof for another envelope than the one asked about is the wrong
   // file, however sound it is: that comes first.
   const otherEnvelope =
@@ -703,6 +754,12 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
       text: "For each such signer: whether the key is the one their DID is named after or, failing that, is listed in the DID document a resolveDid you passed returned. Each signer's keyBinding says which; null means neither.",
     },
   ];
+  if (expected) {
+    checked.push({
+      code: 'expected_signers',
+      text: 'That each DID you named has a signature that checks (for a member of a signer group, one the group counted), and that no signer has a DID you did not name. That each DID is the person you mean rests on where you got it.',
+    });
+  }
   if (p.version === 3) {
     checked.push({ code: 'field_values', text: 'That the answers shown for each signer hash, with their salt, to the hash that signer signed.' });
   }
@@ -772,6 +829,7 @@ export async function verifyProof(proof: unknown, options: VerifyOptions = {}): 
     document,
     signers,
     ...(groups.length > 0 ? { groups } : {}),
+    ...(expected ? { expectedSigners: expected } : {}),
     checked,
     notChecked: [...notChecked, ...ALWAYS_NOT_CHECKED],
   };

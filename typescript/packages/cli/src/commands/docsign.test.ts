@@ -867,11 +867,26 @@ describe('bkey docsign verify', () => {
       const h = harness();
       const signed = write('nda-signed.pdf', pdfWith(signedProof()));
       expect(await h.run('verify', '--file', signed, '--offline', '--original', pdfPath)).toBe(0);
-      expect(h.out[0]).toBe('nda-signed.pdf: VALID');
+      expect(h.out[0]).toBe('nda-signed.pdf: VALID for these keys');
+      expect(h.out[1]).toMatch(/^ {2}Not confirmed: that BKey issued this file, or who holds each key\..* or pass --signer\.$/);
       expect(h.out.join('\n')).toMatch(/ {2}1\. did:bkey:z6Mk\w+: valid/);
       expect(h.out.join('\n')).toContain('Not checked:');
       expect(h.err).toEqual([]);
       expectNoRequest(h);
+    });
+
+    it('holds the signers to --signer: 0 for the DID named, 1 when the DID named is not in the file', async () => {
+      const signed = write('nda-signed.pdf', pdfWith(signedProof()));
+      const first = harness();
+      await first.run('verify', '--file', signed, '--offline', '--original', pdfPath);
+      const did = /(did:bkey:z6Mk\w+): valid/.exec(first.out.join('\n'))![1]!;
+      const named = harness();
+      expect(await named.run('verify', '--file', signed, '--offline', '--original', pdfPath, '--signer', did)).toBe(0);
+      expect(named.out[0]).toBe('nda-signed.pdf: VALID, signed by the DIDs you named');
+      const other = harness();
+      expect(await other.run('verify', '--file', signed, '--offline', '--original', pdfPath, '--signer', did, '--signer', 'did:bkey:z6MkSomeoneElse')).toBe(1);
+      expect(other.out[0]).toBe('nda-signed.pdf: INVALID (expected_signer_missing)');
+      expectNoRequest(other);
     });
 
     it('exits 2, not 0, without the original: the file alone does not show what was signed', async () => {

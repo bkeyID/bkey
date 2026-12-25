@@ -124,6 +124,17 @@ export type ReasonCode =
    * address's.
    */
   | 'group_seat_unconfirmed'
+  /**
+   * `expectedSigners` was given and this signer is not one of them: their
+   * signature checks, but by a DID you did not name (or by no DID at all).
+   */
+  | 'signer_not_expected'
+  /**
+   * `expectedSigners` names a DID with no signature that counts here: no
+   * signer has it (`invalid`), or the one who has it did not check or was
+   * not counted in their signer group (`unverifiable`).
+   */
+  | 'expected_signer_missing'
   /** Fewer of a group's signatures check than its threshold, or the proof itself says it fell short. */
   | 'group_threshold_not_met'
   /** A group reaches its threshold only with signatures that could not be checked either way. */
@@ -170,6 +181,17 @@ export interface VerifyOptions extends ExtractOptions {
    * (`envelope_mismatch`). Compared without regard to letter case.
    */
   envelopeId?: string;
+  /**
+   * The DIDs you expect to have signed, each got from its signer by some way
+   * other than this file. Anyone can make a key, name a DID after it and
+   * write a proof under it: without this, `valid` says only that the keys in
+   * the file signed. With it, every DID named must have a signature that
+   * checks (and, for a member of a signer group, was counted in the group),
+   * or the result is `expected_signer_missing`; and every signer whose DID
+   * is not named, or who has none, is `unverifiable` (`signer_not_expected`).
+   * Compared exactly, letter for letter. An empty list expects nobody.
+   */
+  expectedSigners?: readonly string[];
   /** Called only for a signer whose key is not the one their DID is named after. */
   resolveDid?: DidResolver;
   /**
@@ -337,6 +359,8 @@ export interface VerifyResult extends Finding {
    * is all there is to report.
    */
   groups?: GroupResult[];
+  /** Present only when `expectedSigners` was given: the DIDs it named, each once. */
+  expectedSigners?: string[];
   /** What was checked, and passed or failed. */
   checked: CheckNote[];
   /** What this result does not tell you. Read it before relying on `valid`. */
