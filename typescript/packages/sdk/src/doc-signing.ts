@@ -807,7 +807,9 @@ export class DocSigningClient {
    * Without `activate` the result is a draft and nobody is asked; send it
    * with `send`. With `activate: true` the envelope is sent in the same call.
    * If sending is then refused, the call rejects and the draft stays in
-   * `list`: read it there before trying again, or pass `idempotencyKey`.
+   * `list`. Find it there and `send(id)` it: calling this again makes a
+   * second draft, even with the same `idempotencyKey`, because the server
+   * replays only a successful answer.
    */
   async useTemplate(
     id: string,
