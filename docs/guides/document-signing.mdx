@@ -71,6 +71,11 @@ Every command takes `--json` and exits non-zero on failure.
 | `bkey docsign void <id> [--reason <text>]` | Cancel a request that is not completed. |
 | `bkey docsign remind <id> [--signer-id <id>]` | Email a reminder to the signers who have not answered, or to one of them. |
 | `bkey docsign audit <id>` | The audit trail, oldest first. |
+| `bkey docsign templates list [--status active\|archived] [--limit <n>]` | Your templates, newest first. |
+| `bkey docsign templates get <id>` | A template, its roles and how many fields each has. |
+| `bkey docsign templates create <file> --name <text> --role <role[=name]>…` | Upload a PDF and save it as a template. Each role is a signer with one signature box on the last page. `--sequential`, `--expires-in-days`, `--message`, `--description`, `--idempotency-key`. |
+| `bkey docsign templates use <id> --signer <role>=<email-or-did>…` | Start a request from a template. A draft unless `--send` is given. `--title`, `--message`, `--expires-in-days`, `--idempotency-key`. |
+| `bkey docsign templates delete <id> --yes` | Delete a template for good. Requests already made from it are not changed. |
 | `bkey docsign download <id> [-o file.pdf]` | The PDF as uploaded. |
 | `bkey docsign verify <id> [--file signed.pdf]` | Public check; needs no login. |
 
@@ -95,6 +100,34 @@ draft ──send──▶ active ──all signed──▶ finalizing ──▶ 
 5. **Complete.** BKey stamps the signatures into a signed copy, records its hash, and emails it to the owner and to signers named by email.
 
 `sendForSignature` runs steps 1–3. `get` reads the request at any time; `auditTrail` lists what happened (`envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, …); `void` cancels anything not yet completed. `remind(id)` emails the signers who have not answered again (`remind(id, { signerId })` for one) and resolves with what happened for each: `reminded`, `not_waiting`, `too_soon`, `signer_limit`, `envelope_limit`, `no_email`, `embedded_only` or `failed`. A signer gets three reminders per request in all, automatic ones included, and is left alone for a day after any notice.
+
+### Templates
+
+A template is a saved document with named roles ("Tenant", "Landlord") and the fields each role fills. Starting a request from one means saying who fills each role:
+
+```ts
+const doc = await bkey.docSigning.uploadDocument({ file, filename: 'lease.pdf' });
+const template = await bkey.docSigning.createTemplate({
+  documentId: doc.id,
+  name: 'Lease',
+  roles: [{ key: 'tenant', name: 'Tenant' }],
+  fields: [{ roleKey: 'tenant', pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.07 }],
+});
+
+const envelope = await bkey.docSigning.useTemplate(template.id, {
+  recipients: [{ roleKey: 'tenant', signerEmail: 'ada@example.com' }],
+  activate: true, // without it the result is a draft and nobody is asked; send it with send(id)
+});
+```
+
+```bash
+bkey docsign templates create lease.pdf --name Lease --role tenant=Tenant
+bkey docsign templates use <template-id> --signer "tenant=Ada <ada@example.com>" --send
+```
+
+The envelope is a copy: editing, archiving or deleting the template later changes nothing in it, and `envelope.metadata.templateId` only notes where it came from. Every signer role needs a recipient; a viewer or cc role nobody fills is left out. A field's `type` is `signature`, `initials` or `date`. In a sequential template the signer steps run 1, 2, 3 with none skipped (`template_step_gap`). An archived template cannot be used until it is unarchived (`template_archived`); another account's template answers `not_found`. `updateTemplate` replaces `roles` and `fields` together or not at all. An account keeps at most 200 templates by default, with up to 20 roles and 200 fields each.
+
+With `activate: true`, the draft exists before it is sent: if sending is refused the call rejects and the draft stays in `list`.
 
 ### Where signatures go
 
@@ -176,7 +209,7 @@ These are not available yet. Names are fixed so today's code keeps working when 
 
 - **Scopes.** `docsign:read`, `docsign:send` and `docsign:manage` on OAuth clients. Today any token of the owner can use these routes.
 - **Webhooks.** `envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, `envelope.voided`, `envelope.expired`. Payloads will carry ids and statuses only; you fetch the detail. Until then, poll with `waitForCompletion`.
-- **Templates and bulk send.**
+- **Bulk send from a template**, **boxes a signer fills in on a template**, and **importing templates** from another product.
 - **Fillable fields.**
 - **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
 - **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.

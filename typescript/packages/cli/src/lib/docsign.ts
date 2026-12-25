@@ -8,6 +8,10 @@ import type {
   RemindResult,
   SignerGroupInput,
   SignerShorthand,
+  Template,
+  TemplateRecipient,
+  TemplateRoleInput,
+  TemplateSummary,
   VerificationResult,
 } from '@bkey/sdk';
 
@@ -35,6 +39,47 @@ export function parseSigner(raw: string, flag = '--signer'): Exclude<SignerShort
       : null;
   if (!who) throw new Error(`Invalid ${flag} "${raw}": expected an email address or a DID`);
   return name ? { ...who, signerName: name } : who;
+}
+
+/** A template role's key, as the server takes it (bkey-id-backend `templates.types.ts` `roleKey`). */
+const ROLE_KEY = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+
+function roleKeyOf(raw: string, flag: string, example: string): { key: string; rest: string | null } {
+  const at = raw.indexOf('=');
+  const key = (at === -1 ? raw : raw.slice(0, at)).trim();
+  if (!ROLE_KEY.test(key)) {
+    throw new Error(
+      `Invalid ${flag} "${raw}": expected ${example}, where the role is 1 to 64 of a-z, 0-9, "_" and "-"`,
+    );
+  }
+  return { key, rest: at === -1 ? null : raw.slice(at + 1) };
+}
+
+/**
+ * Parse one `--role` value of `templates create`: `tenant` or
+ * `tenant=Tenant`. The name defaults to the key.
+ */
+export function parseTemplateRole(raw: string): TemplateRoleInput {
+  const { key, rest } = roleKeyOf(raw, '--role', '<role> or <role>=<name>');
+  const name = (rest ?? key).trim();
+  if (!name) throw new Error(`Invalid --role "${raw}": the name after "=" is empty`);
+  return { key, name };
+}
+
+/**
+ * Parse one `--signer` value of `templates use`: a role and who fills it,
+ * `tenant=ada@example.com`. The part after "=" is written as for
+ * `send --signer`: an email address or a DID, optionally "Name <address>".
+ */
+export function parseRoleSigner(raw: string): TemplateRecipient {
+  const { key, rest } = roleKeyOf(raw, '--signer', '<role>=<email-or-did>');
+  if (rest === null) throw new Error(`Invalid --signer "${raw}": expected <role>=<email-or-did>`);
+  const who = parseSigner(rest);
+  return {
+    roleKey: key,
+    ...(who.signerDid ? { signerDid: who.signerDid } : { signerEmail: who.signerEmail }),
+    ...(who.signerName ? { name: who.signerName } : {}),
+  };
 }
 
 /** The server's bounds on signer groups (bkey-id-backend `QUORUM_LIMITS`). */
@@ -301,6 +346,31 @@ export function formatEnvelope(envelope: Envelope): string[] {
 
 export function formatEnvelopeRow(envelope: Envelope): string {
   return `${envelope.id}  ${envelope.status.padEnd(10)}  ${envelope.createdAt ?? ''}  ${envelope.title}`;
+}
+
+export function formatTemplateRow(template: TemplateSummary): string {
+  return printable(`${template.id}  ${template.status.padEnd(8)}  ${template.createdAt ?? ''}  ${template.name}`);
+}
+
+export function formatTemplate(template: Template): string[] {
+  const lines = [
+    `Template ${template.id}`,
+    `  Name:     ${template.name}`,
+    `  Status:   ${template.status}`,
+    `  Document: ${template.documentId}`,
+    `  Order:    ${template.signingOrder}`,
+  ];
+  if (template.description) lines.push(`  Description: ${template.description}`);
+  if (template.defaultExpiryDays) lines.push(`  Expires:  ${template.defaultExpiryDays} days after it is sent`);
+  if (template.defaultMessage) lines.push(`  Message:  ${template.defaultMessage}`);
+  lines.push('  Roles:');
+  for (const role of template.roles) {
+    const fields = template.fields.filter((field) => field.roleKey === role.key).length;
+    const kind = role.role !== 'signer' ? ` [${role.role}]` : '';
+    const step = template.signingOrder === 'sequential' ? `  step ${role.stepOrder}` : '';
+    lines.push(`    ${role.key}  ${role.name}${kind}${step}  ${fields} ${fields === 1 ? 'field' : 'fields'}`);
+  }
+  return lines.map(printable);
 }
 
 export function formatAuditEvent(event: AuditEvent): string {

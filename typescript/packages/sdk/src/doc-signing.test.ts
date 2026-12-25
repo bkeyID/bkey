@@ -1205,3 +1205,149 @@ describe('docSigning embedded signing', () => {
     expect(result.groups?.[0]?.summary).toBe('1 of 2 required; 1 signed (Ben)');
   });
 });
+
+describe('docSigning templates', () => {
+  const TEMPLATE = '7a1b2c3d-1d0a-4a52-9a53-0d6f3f0c8f5e';
+  const DOC = '0d6f7a1b-1d0a-4a52-9a53-3f0c8f5e2c3d';
+  const summary = {
+    id: TEMPLATE,
+    ownerDid: 'did:bkey:owner',
+    name: 'Lease',
+    description: null,
+    documentId: DOC,
+    signingOrder: 'parallel',
+    defaultExpiryDays: 14,
+    defaultMessage: null,
+    status: 'active',
+    source: 'native',
+    createdAt: '2026-12-01T00:00:00.000Z',
+    updatedAt: '2026-12-01T00:00:00.000Z',
+  };
+  const roles = [{ key: 'tenant', name: 'Tenant' }];
+  const fields = [{ roleKey: 'tenant', pageNumber: 1, x: 0.1, y: 0.8, width: 0.3, height: 0.07 }];
+  const template = {
+    ...summary,
+    roles: [{ id: 'r1', key: 'tenant', name: 'Tenant', role: 'signer', stepOrder: 1 }],
+    fields: [{ id: 'f1', ...fields[0], type: 'signature', required: true, label: null, options: null }],
+  };
+
+  it('createTemplate posts the template as given, with an idempotency key, and returns it with roles and fields', async () => {
+    const mock = stubFetch(json(template));
+    const input = { documentId: DOC, name: 'Lease', defaultExpiryDays: 14, roles, fields };
+    const created = await client().docSigning.createTemplate(input, { idempotencyKey: 'k1' });
+    expect(created.roles[0]).toEqual({ id: 'r1', key: 'tenant', name: 'Tenant', role: 'signer', stepOrder: 1 });
+    expect(created.fields[0].roleKey).toBe('tenant');
+    const [call] = calls(mock);
+    expect(call.url).toBe(`${API}/v1/doc-signing/templates`);
+    expect(call.method).toBe('POST');
+    expect(call.headers.Authorization).toBe('Bearer tok');
+    expect(call.headers['X-Idempotency-Key']).toBe('k1');
+    expect(call.body).toEqual(input);
+  });
+
+  it('listTemplates sends status and limit and reads the bare array the API answers with', async () => {
+    const mock = stubFetch(json([summary]), json([]), json({ items: [summary], nextCursor: 'c1' }));
+    const page = await client().docSigning.listTemplates({ status: 'archived', limit: 5 });
+    expect(page).toEqual({ items: [summary], nextCursor: null });
+    expect(await client().docSigning.listTemplates()).toEqual({ items: [], nextCursor: null });
+    expect(await client().docSigning.listTemplates()).toEqual({ items: [summary], nextCursor: 'c1' });
+    const [first, second] = calls(mock);
+    expect(first.url).toBe(`${API}/v1/doc-signing/templates?status=archived&limit=5`);
+    expect(first.method).toBe('GET');
+    expect(first.headers['X-Idempotency-Key']).toBeUndefined();
+    expect(second.url).toBe(`${API}/v1/doc-signing/templates`);
+  });
+
+  it('getTemplate reads one template and encodes the id', async () => {
+    const mock = stubFetch(json(template));
+    expect(await client().docSigning.getTemplate('a/b')).toEqual(template);
+    expect(calls(mock)[0]).toMatchObject({ url: `${API}/v1/doc-signing/templates/a%2Fb`, method: 'GET', body: undefined });
+  });
+
+  it('updateTemplate PUTs only what was given, null included, with no idempotency key', async () => {
+    const mock = stubFetch(json({ ...template, name: 'Lease 2027', defaultExpiryDays: null }));
+    const updated = await client().docSigning.updateTemplate(TEMPLATE, { name: 'Lease 2027', defaultExpiryDays: null });
+    expect(updated.name).toBe('Lease 2027');
+    const [call] = calls(mock);
+    expect(call.url).toBe(`${API}/v1/doc-signing/templates/${TEMPLATE}`);
+    expect(call.method).toBe('PUT');
+    expect(call.headers['Content-Type']).toBe('application/json');
+    expect(call.headers['X-Idempotency-Key']).toBeUndefined();
+    expect(call.body).toEqual({ name: 'Lease 2027', defaultExpiryDays: null });
+  });
+
+  it('archiveTemplate and unarchiveTemplate post with no body and return the new status', async () => {
+    const mock = stubFetch(json({ id: TEMPLATE, status: 'archived' }), json({ id: TEMPLATE, status: 'active' }));
+    expect(await client().docSigning.archiveTemplate(TEMPLATE)).toEqual({ id: TEMPLATE, status: 'archived' });
+    expect(await client().docSigning.unarchiveTemplate(TEMPLATE)).toEqual({ id: TEMPLATE, status: 'active' });
+    const [archive, unarchive] = calls(mock);
+    expect(archive).toMatchObject({ url: `${API}/v1/doc-signing/templates/${TEMPLATE}/archive`, method: 'POST', body: undefined });
+    expect(unarchive).toMatchObject({ url: `${API}/v1/doc-signing/templates/${TEMPLATE}/unarchive`, method: 'POST', body: undefined });
+    expect(archive.headers['Content-Type']).toBeUndefined();
+  });
+
+  it('deleteTemplate sends DELETE with the bearer and no body', async () => {
+    const mock = stubFetch(json({ id: TEMPLATE, deleted: true }));
+    expect(await client().docSigning.deleteTemplate(TEMPLATE)).toEqual({ id: TEMPLATE, deleted: true });
+    const [call] = calls(mock);
+    expect(call).toMatchObject({ url: `${API}/v1/doc-signing/templates/${TEMPLATE}`, method: 'DELETE', body: undefined });
+    expect(call.headers.Authorization).toBe('Bearer tok');
+    expect(call.headers['X-Idempotency-Key']).toBeUndefined();
+  });
+
+  it('useTemplate posts the recipients by role and returns the envelope; activate is sent only when asked', async () => {
+    const made = envelope('draft', { metadata: { templateId: TEMPLATE } });
+    const mock = stubFetch(json(made), json(envelope('active')));
+    const recipients = [{ roleKey: 'tenant', signerEmail: 'ada@example.com', name: 'Ada' }];
+    const draft = await client().docSigning.useTemplate(TEMPLATE, { recipients });
+    expect(draft.status).toBe('draft');
+    expect(draft.metadata).toEqual({ templateId: TEMPLATE });
+    const sent = await client().docSigning.useTemplate(
+      TEMPLATE,
+      { recipients, title: 'Lease 12', message: 'Please sign', expiresInDays: 7, activate: true },
+      { idempotencyKey: 'use-1' },
+    );
+    expect(sent.status).toBe('active');
+    const [first, second] = calls(mock);
+    expect(first.url).toBe(`${API}/v1/doc-signing/templates/${TEMPLATE}/use`);
+    expect(first.method).toBe('POST');
+    expect(first.body).toEqual({ recipients });
+    expect(first.headers['X-Idempotency-Key']).toMatch(/^[0-9a-f-]{36}$/);
+    expect(second.body).toEqual({ recipients, title: 'Lease 12', message: 'Please sign', expiresInDays: 7, activate: true });
+    expect(second.headers['X-Idempotency-Key']).toBe('use-1');
+  });
+
+  it("reads the API's refusals: its own reason when it sends one, and a missing template by its message", async () => {
+    const refusals: [Response, string, string][] = [
+      [apiError(404, 'not_found', 'doc-signing: template not found'), 'not_found', 'template_not_found'],
+      [apiError(412, 'failed_precondition', 'doc-signing: template is archived', 'template_archived'), 'failed_precondition', 'template_archived'],
+      [apiError(412, 'failed_precondition', 'doc-signing: an account keeps at most 200 templates', 'template_limit'), 'failed_precondition', 'template_limit'],
+      [apiError(400, 'invalid_argument', 'doc-signing: sequential signing needs the signer steps numbered 1, 2, 3 with none skipped (got 1, 3)', 'template_step_gap'), 'invalid_argument', 'template_step_gap'],
+      [apiError(404, 'not_found', 'doc-signing: document not found'), 'not_found', 'document_not_found'],
+    ];
+    for (const [response, code, reason] of refusals) {
+      stubFetch(response);
+      const err = await client()
+        .docSigning.useTemplate(TEMPLATE, { recipients: [{ roleKey: 'tenant', signerEmail: 'ada@example.com' }] })
+        .catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(DocSigningError);
+      expect([(err as DocSigningError).code, (err as DocSigningError).reason]).toEqual([code, reason]);
+      expect((err as DocSigningError).retryable).toBe(false);
+    }
+    // A role refused by the envelope's own rules has no reason: the message says which role.
+    stubFetch(apiError(400, 'invalid_argument', 'doc-signing: signer role tenant needs a recipient'));
+    const noRecipient = await client().docSigning.useTemplate(TEMPLATE, { recipients: [] }).catch((e: unknown) => e);
+    expect(noRecipient).toMatchObject({ code: 'invalid_argument', reason: undefined, message: 'doc-signing: signer role tenant needs a recipient' });
+  });
+
+  it('a 2xx without JSON is a failure for every template call', async () => {
+    for (const call of [
+      () => client().docSigning.getTemplate(TEMPLATE),
+      () => client().docSigning.deleteTemplate(TEMPLATE),
+      () => client().docSigning.updateTemplate(TEMPLATE, { name: 'x' }),
+    ]) {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 200 })));
+      await expect(call()).rejects.toMatchObject({ code: 'internal', reason: 'invalid_response' });
+    }
+  });
+});
