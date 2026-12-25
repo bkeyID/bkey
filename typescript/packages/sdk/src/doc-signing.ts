@@ -5,6 +5,7 @@ import type {
   AuditEvent,
   CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
+  CreateTemplateInput,
   DocSigningCallOptions,
   DocSigningDocument,
   DocSigningPage,
@@ -13,6 +14,7 @@ import type {
   EmbeddedLink,
   Envelope,
   ListEnvelopesParams,
+  ListTemplatesParams,
   Placement,
   RemindResult,
   SendForSignatureInput,
@@ -20,7 +22,13 @@ import type {
   SignerInput,
   SignerShorthand,
   SigningOrder,
+  Template,
+  TemplateArchiveResult,
+  TemplateDeleteResult,
+  TemplateSummary,
+  UpdateTemplateInput,
   UploadDocumentInput,
+  UseTemplateInput,
   VerificationResult,
   WaitForCompletionOptions,
 } from './doc-signing-types.js';
@@ -93,10 +101,17 @@ export type DocSigningErrorReason =
   | 'signer_not_embeddable'
   | 'return_url_invalid'
   | 'return_url_not_allowed'
+  // Templates. The last four are sent by the API as `error.reason`.
+  | 'template_not_found'
+  | 'template_archived'
+  | 'template_limit'
+  | 'template_step_gap'
+  | 'template_already_imported'
   | (string & {});
 
 const REASON_BY_MESSAGE: readonly (readonly [string, DocSigningErrorReason])[] = [
   ['envelope not found', 'envelope_not_found'],
+  ['template not found', 'template_not_found'],
   // Before 'document not found': the public verify route's 404.
   ['completed document not found', 'not_completed'],
   ['document not found', 'document_not_found'],
@@ -289,6 +304,24 @@ const MAX_UPLOAD_BODY_BYTES = 20 * 1024 * 1024;
 const IDEMPOTENCY_KEY = /^[\x20-\x7e]{1,128}$/;
 /** Room left for the `:upload` / `:create` / `:send` suffixes of `sendForSignature`. */
 const MAX_COMPOSITE_KEY_LENGTH = 120;
+
+/**
+ * Check an idempotency key that several requests will each derive their own
+ * key from, by adding a suffix of up to 8 characters (`:upload`, `:create`).
+ * Throws before anything is sent: a key that only the second request refuses
+ * would leave the first one done. `label` names the key in the message.
+ */
+export function assertCompositeIdempotencyKey(key: string | undefined, label: string): void {
+  // '' is checked too: it would otherwise become ':upload', a valid key
+  // shared by every call that also passed ''.
+  if (key !== undefined && (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)) {
+    throw new DocSigningError(
+      'invalid_argument',
+      `${label} must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
+      { reason: 'invalid_idempotency_key' },
+    );
+  }
+}
 
 /** How many default boxes fit on a page without touching: 2 columns of 10. */
 export const MAX_DEFAULT_PLACEMENTS = 20;
@@ -608,6 +641,151 @@ export class DocSigningClient {
     })) as VerificationResult;
   }
 
+  // ── Templates ──────────────────────────────────────────────────────
+  //
+  // A template is a saved document with named roles and the fields each role
+  // fills. `useTemplate` starts an envelope from one: the envelope is a copy,
+  // and editing or deleting the template later changes nothing in it.
+  //
+  // Another account's template answers `not_found`, as a missing one does.
+
+  /**
+   * Save a template for an uploaded document. Every role and field is checked
+   * as the envelope it would make. `POST /v1/doc-signing/templates`
+   */
+  async createTemplate(
+    input: CreateTemplateInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<Template> {
+    return (await this.request('POST', '/templates', {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as Template;
+  }
+
+  /**
+   * The caller's templates, newest first, without their roles and fields.
+   * `GET /v1/doc-signing/templates`
+   */
+  async listTemplates(
+    params: ListTemplatesParams = {},
+    opts: DocSigningCallOptions = {},
+  ): Promise<DocSigningPage<TemplateSummary>> {
+    const query = new URLSearchParams();
+    if (params.status) query.set('status', params.status);
+    if (params.limit !== undefined) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    const res = await this.request('GET', `/templates${qs ? `?${qs}` : ''}`, {
+      auth: true,
+      ...opts,
+    });
+    // A bare array today; the object form is read too, as `list` does.
+    if (Array.isArray(res)) return { items: res as TemplateSummary[], nextCursor: null };
+    const page = (res ?? {}) as { items?: unknown; nextCursor?: unknown };
+    return {
+      items: Array.isArray(page.items) ? (page.items as TemplateSummary[]) : [],
+      nextCursor: typeof page.nextCursor === 'string' ? page.nextCursor : null,
+    };
+  }
+
+  /** Read a template with its roles and fields. `GET /v1/doc-signing/templates/:id` */
+  async getTemplate(id: string, opts: DocSigningCallOptions = {}): Promise<Template> {
+    return (await this.request('GET', `/templates/${encodeURIComponent(id)}`, {
+      auth: true,
+      ...opts,
+    })) as Template;
+  }
+
+  /**
+   * Change a template. A member left out is not changed; `roles` and `fields`
+   * are replaced together or not at all. Envelopes already made from it are
+   * not changed. `PUT /v1/doc-signing/templates/:id`
+   */
+  async updateTemplate(
+    id: string,
+    input: UpdateTemplateInput,
+    opts: DocSigningCallOptions = {},
+  ): Promise<Template> {
+    return (await this.request('PUT', `/templates/${encodeURIComponent(id)}`, {
+      body: input,
+      auth: true,
+      ...opts,
+    })) as Template;
+  }
+
+  /**
+   * Put a template away: it is kept and listed, and cannot be used until it
+   * is unarchived (`template_archived`).
+   * `POST /v1/doc-signing/templates/:id/archive`
+   */
+  async archiveTemplate(
+    id: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<TemplateArchiveResult> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/archive`, {
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as TemplateArchiveResult;
+  }
+
+  /** Make an archived template usable again. `POST /v1/doc-signing/templates/:id/unarchive` */
+  async unarchiveTemplate(
+    id: string,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<TemplateArchiveResult> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/unarchive`, {
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as TemplateArchiveResult;
+  }
+
+  /**
+   * Delete a template for good. Envelopes already made from it are not
+   * changed. `DELETE /v1/doc-signing/templates/:id`
+   */
+  async deleteTemplate(
+    id: string,
+    opts: DocSigningCallOptions = {},
+  ): Promise<TemplateDeleteResult> {
+    return (await this.request('DELETE', `/templates/${encodeURIComponent(id)}`, {
+      auth: true,
+      ...opts,
+    })) as TemplateDeleteResult;
+  }
+
+  /**
+   * Start an envelope from a template: each recipient fills a role, and the
+   * role's fields become that signer's placements.
+   * `POST /v1/doc-signing/templates/:id/use`
+   *
+   * Without `activate` the result is a draft and nobody is asked; send it
+   * with `send`. With `activate: true` the envelope is sent in the same call.
+   * If sending is then refused, the call rejects and the draft stays in
+   * `list`. Find it there and `send(id)` it: calling this again makes a
+   * second draft, even with the same `idempotencyKey`, because the server
+   * replays only a successful answer.
+   */
+  async useTemplate(
+    id: string,
+    input: UseTemplateInput,
+    opts: DocSigningWriteOptions = {},
+  ): Promise<Envelope> {
+    return (await this.request('POST', `/templates/${encodeURIComponent(id)}/use`, {
+      body: input,
+      auth: true,
+      idempotencyKey: opts.idempotencyKey,
+      signal: opts.signal,
+      timeoutMs: opts.timeoutMs,
+    })) as Envelope;
+  }
+
   // ── Embedded signing ───────────────────────────────────────────────
 
   /**
@@ -668,18 +846,7 @@ export class DocSigningClient {
       if (!hasPlacements(signer)) defaultPlacement(index, 1);
     });
     const key = opts.idempotencyKey;
-    // The base key is checked itself: '' would otherwise become ':upload',
-    // a valid key shared by every send that also passed ''.
-    if (
-      key !== undefined &&
-      (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)
-    ) {
-      throw new DocSigningError(
-        'invalid_argument',
-        `idempotencyKey for sendForSignature must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
-        { reason: 'invalid_idempotency_key' },
-      );
-    }
+    assertCompositeIdempotencyKey(key, 'idempotencyKey for sendForSignature');
     const step = (name: string): DocSigningWriteOptions => ({
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,
@@ -775,7 +942,7 @@ export class DocSigningClient {
   // ── HTTP ───────────────────────────────────────────────────────────
 
   private async request(
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT' | 'DELETE',
     path: string,
     opts: {
       auth: boolean;

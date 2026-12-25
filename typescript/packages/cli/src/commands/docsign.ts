@@ -39,6 +39,7 @@ import {
   safePdfName,
   sha256Hex,
 } from '../lib/docsign.js';
+import { addTemplateCommands } from './docsign-templates.js';
 
 /**
  * `bkey docsign` — send a PDF for signature and follow it.
@@ -98,7 +99,7 @@ const defaultDeps: DocsignDeps = {
   exit: (code) => process.exit(code),
 };
 
-interface CommonOpts extends RequireConfigOptions {
+export interface CommonOpts extends RequireConfigOptions {
   json?: boolean;
 }
 
@@ -629,6 +630,8 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         if (!ok) exit(1);
       }),
     );
+
+  addTemplateCommands(command, { deps, run, printJson, withCommon, principal, positiveInt });
 
   return command;
 }

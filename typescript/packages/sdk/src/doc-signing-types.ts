@@ -197,6 +197,11 @@ export interface Envelope {
   signers?: EnvelopeSigner[];
   /** Present only when the envelope has signer groups. */
   groups?: EnvelopeGroup[];
+  /**
+   * Notes the server keeps on the envelope. One started with `useTemplate`
+   * has `templateId` here: a note of where it came from, not a link.
+   */
+  metadata?: Record<string, unknown>;
 }
 
 export interface CreateEnvelopeInput {
@@ -386,7 +391,8 @@ export interface DocSigningCallOptions {
 export interface DocSigningWriteOptions extends DocSigningCallOptions {
   /**
    * Sent as `X-Idempotency-Key`. Repeat a call with the same key and the same
-   * input and the server replays the first response instead of acting twice.
+   * input and the server replays its first response instead of acting twice,
+   * if that response was a success. After an error the key is free again.
    * 1–128 printable ASCII characters. A fresh key is generated when omitted.
    */
   idempotencyKey?: string;
@@ -427,4 +433,161 @@ export interface WaitForCompletionOptions {
   signal?: AbortSignal;
   /** Called with each envelope read. */
   onPoll?: (envelope: Envelope) => void;
+}
+
+// ─── Templates ───────────────────────────────────────────────────────
+
+export type TemplateStatus = 'active' | 'archived';
+
+/** A place in a template that a person fills when it is used, such as "Tenant". */
+export interface TemplateRole {
+  id: string;
+  /** The handle `useTemplate` fills: 1 to 64 of a-z, 0-9, "_" and "-". */
+  key: string;
+  /** What the sender sees, such as "Tenant". */
+  name: string;
+  role: SignerRole;
+  stepOrder: number;
+}
+
+/** A mark a role's person makes, placed as a `Placement` is. */
+export interface TemplateField {
+  id: string;
+  /** The `key` of the role this field belongs to. */
+  roleKey: string;
+  pageNumber: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  type: string;
+  required: boolean;
+  label: string | null;
+  options: Record<string, unknown> | null;
+}
+
+/** A template as `listTemplates` returns it: without its roles and fields. */
+export interface TemplateSummary {
+  id: string;
+  ownerDid: string;
+  name: string;
+  description: string | null;
+  /** The uploaded document the template is for. */
+  documentId: string;
+  signingOrder: SigningOrder;
+  /** Days until an envelope made from it expires, when the use does not say. */
+  defaultExpiryDays: number | null;
+  /** The envelope's description, when the use gives no `message`. */
+  defaultMessage: string | null;
+  status: TemplateStatus;
+  /** `native`: made here. `import`: brought in from another product. */
+  source: 'native' | 'import' | (string & {});
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface Template extends TemplateSummary {
+  roles: TemplateRole[];
+  fields: TemplateField[];
+}
+
+export interface TemplateRoleInput {
+  /** 1 to 64 of a-z, 0-9, "_" and "-", starting with a letter or digit. Unique in the template. */
+  key: string;
+  /** 1 to 200 characters. */
+  name: string;
+  /** Defaults to `signer`. */
+  role?: SignerRole;
+  /** 1 to 50; defaults to 1. In a sequential template the signer steps run 1, 2, 3 with none skipped. */
+  stepOrder?: number;
+}
+
+export interface TemplateFieldInput {
+  /** The `key` of a role of the same template. */
+  roleKey: string;
+  /** 1-based, and no later than the document's last page. */
+  pageNumber: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Defaults to `signature`. */
+  type?: PlacementType;
+  /** Defaults to true. Every type the server takes today refuses `false`. */
+  required?: boolean;
+  label?: string | null;
+  /** Every type the server takes today refuses options. */
+  options?: Record<string, unknown> | null;
+}
+
+export interface CreateTemplateInput {
+  /** Id returned by `uploadDocument`. */
+  documentId: string;
+  /** 1 to 200 characters. */
+  name: string;
+  /** Up to 2000 characters. */
+  description?: string | null;
+  /** Defaults to `parallel`. */
+  signingOrder?: SigningOrder;
+  /** 1 to 365. */
+  defaultExpiryDays?: number | null;
+  /** Up to 2000 characters. */
+  defaultMessage?: string | null;
+  /** 1 to 20. */
+  roles: TemplateRoleInput[];
+  /** 1 to 200. */
+  fields: TemplateFieldInput[];
+}
+
+/**
+ * Every member is optional; one left out is not changed, and `null` clears
+ * `description`, `defaultExpiryDays` or `defaultMessage`. `roles` and `fields`
+ * are replaced together: send both or neither.
+ */
+export interface UpdateTemplateInput {
+  name?: string;
+  description?: string | null;
+  signingOrder?: SigningOrder;
+  defaultExpiryDays?: number | null;
+  defaultMessage?: string | null;
+  roles?: TemplateRoleInput[];
+  fields?: TemplateFieldInput[];
+}
+
+export interface ListTemplatesParams {
+  status?: TemplateStatus;
+  /** 1 to 100; the server's default is 50. */
+  limit?: number;
+}
+
+/** Who fills one role. One of `signerDid` or `signerEmail`. */
+export interface TemplateRecipient {
+  roleKey: string;
+  signerDid?: string | null;
+  signerEmail?: string | null;
+  /** Defaults to the role's name. */
+  name?: string | null;
+}
+
+export interface UseTemplateInput {
+  /** Defaults to the template's name. 1 to 500 characters. */
+  title?: string;
+  /** One for every signer role; a viewer or cc role nobody fills is left out. Each role once. */
+  recipients: TemplateRecipient[];
+  /** The envelope's description. Defaults to the template's `defaultMessage`. */
+  message?: string;
+  /** 1 to 365. Defaults to the template's `defaultExpiryDays`. */
+  expiresInDays?: number;
+  /** `true` also sends the envelope. Defaults to false: a draft, and nobody is asked. */
+  activate?: boolean;
+}
+
+export interface TemplateArchiveResult {
+  id: string;
+  status: TemplateStatus;
+}
+
+export interface TemplateDeleteResult {
+  id: string;
+  deleted: true;
 }
