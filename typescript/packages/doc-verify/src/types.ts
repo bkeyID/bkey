@@ -95,10 +95,35 @@ export type ReasonCode =
   | 'group_member_unknown'
   /** Someone a group lists as not having signed (not needed, declined, did not sign) is among the signers. */
   | 'group_non_signer_signed'
-  /** A group lists more members than its size. */
+  /** A group's `signed` and `notSigned` do not together hold each of its members once: more or fewer than its size. */
   | 'group_size_mismatch'
-  /** What a member signed about their group is not what the proof says of it, or only one of the two names a group. */
+  /** A group does not say who its members are (`members` and `membersHash`). There is no older form to read. */
+  | 'group_members_missing'
+  /**
+   * A group's `members` are not written the one way their hash allows:
+   * lowercase UUIDs, a DID or 64 hex digits for each, in order of member id,
+   * each once. Such a list is never hashed.
+   */
+  | 'group_members_malformed'
+  /** A group's `membersHash` is not the hash of the `members` it names. */
+  | 'group_members_hash_mismatch'
+  /** The ids a group's `members` names are not exactly those in its `signed` and `notSigned`. */
+  | 'group_members_mismatch'
+  /**
+   * What a member signed about their group (in their request, or in BKey's
+   * record of an email-link signing) is not what the proof says of it:
+   * another group, name, threshold, size or list of members, or only one of
+   * the two names a group.
+   */
   | 'quorum_mismatch'
+  /** A signer is listed under a member's seat that the group's members name another DID or address for. */
+  | 'group_seat_mismatch'
+  /**
+   * A group reaches its threshold only with a member invited by address who
+   * signed with an account. The file cannot show the account is that
+   * address's.
+   */
+  | 'group_seat_unconfirmed'
   /** Fewer of a group's signatures check than its threshold, or the proof itself says it fell short. */
   | 'group_threshold_not_met'
   /** A group reaches its threshold only with signatures that could not be checked either way. */
@@ -235,8 +260,9 @@ export type GroupOutcome = 'not_needed' | 'declined' | 'did_not_sign';
 
 /**
  * One signer group ("any M of these N must sign"). `status` is `valid` only
- * when at least `threshold` of its members have a result of `valid`: counted
- * here, never read from the proof.
+ * when at least `threshold` of its members have a result of `valid`, signed
+ * the group's rule and members, and sit in their own seats, with no listed
+ * member out of place: counted here, never read from the proof.
  */
 export interface GroupResult extends Finding {
   groupId: string;
@@ -247,19 +273,40 @@ export interface GroupResult extends Finding {
   size: number;
   /** Whether `signed` holds at least `threshold` members. Counted, not the proof's `met`. */
   met: boolean;
-  /** `signerId`s of the distinct members whose signature checks. Only these count. */
+  /**
+   * `signerId`s of the distinct members whose signature checks, who signed
+   * this group's rule and members, in their own seats. Only these count.
+   */
   signed: string[];
   /**
    * `signerId`s the proof lists as signed that were not counted: the
-   * signature did not check or could not be checked, or the signer is one
-   * already counted under another id.
+   * signature did not check or could not be checked, they signed another
+   * rule or sit in another member's seat, their seat could not be confirmed
+   * (`seatUnconfirmed`), or the signer is one already counted under another
+   * id.
    */
   notCounted: string[];
   /**
-   * The members who are not signers of this document, and why. The proof's
-   * word: no signature covers who they are or why they did not sign.
+   * Among `notCounted`: members whose signature and signed rule check, in a
+   * seat the sender named by email address, who signed with an account. The
+   * file cannot show that the account is that address's, so they are not
+   * counted here. BKey's own check counts them when its records say so.
+   */
+  seatUnconfirmed: string[];
+  /**
+   * The members who are not signers of this document, and why. Who they are
+   * is in `members`, which every member who signed signed. Their names and
+   * why they did not sign are the proof's word: no signature covers those.
    */
   notSigned: { signerId: string; name: string | null; outcome: GroupOutcome }[];
+  /**
+   * Every member of the group, in order of `signerId`. `did`: the member's
+   * DID. `email`: the SHA-256 (hex) of the address the sender invited,
+   * trimmed and lowercased; the address itself is not in the proof.
+   */
+  members: { signerId: string; kind: 'did' | 'email'; value: string }[];
+  /** The hash of `members` each counted member signed: made here from `members`, never read from the proof. */
+  membersHash: string;
   /** One line for a person: "2 of 3 required; 2 signed (A and B)". Do not parse it. */
   summary: string;
 }

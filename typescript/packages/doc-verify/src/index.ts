@@ -47,4 +47,4 @@ export {
   type ServerKey,
 } from './attestation.js';
 export { exitCodeFor, formatResult, jsonLine, printable, signerLabel } from './format.js';
-export { groupSummary } from './groups.js';
+export { groupSummary, membersHashOf, membersWellFormed, type GroupSeat } from './groups.js';

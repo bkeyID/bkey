@@ -1,0 +1,2629 @@
+{
+  "schemaVersion": 1,
+  "description": "Proofs of documents with a signer group, with real Ed25519 signatures by test keys. See docs/specs/doc-signing-quorum-v1.md.",
+  "generator": "scripts/build-doc-signing-quorum-fixture.ts",
+  "testKeys": [
+    {
+      "name": "Ada",
+      "signerId": "55555551-5555-4555-8555-555555555555",
+      "ed25519SeedHex": "1111111111111111111111111111111111111111111111111111111111111111",
+      "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+    },
+    {
+      "name": "Ben",
+      "signerId": "55555552-5555-4555-8555-555555555555",
+      "ed25519SeedHex": "2222222222222222222222222222222222222222222222222222222222222222",
+      "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+    },
+    {
+      "name": "Cy",
+      "signerId": "55555553-5555-4555-8555-555555555555",
+      "ed25519SeedHex": "3333333333333333333333333333333333333333333333333333333333333333",
+      "publicKeyMultibase": "z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+    },
+    {
+      "name": "Dee",
+      "signerId": "55555554-5555-4555-8555-555555555555",
+      "ed25519SeedHex": "4444444444444444444444444444444444444444444444444444444444444444",
+      "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7"
+    },
+    {
+      "name": "Mallory",
+      "signerId": "55555556-5555-4555-8555-555555555555",
+      "ed25519SeedHex": "6666666666666666666666666666666666666666666666666666666666666666",
+      "publicKeyMultibase": "z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH"
+    }
+  ],
+  "group": {
+    "id": "44444444-4444-4444-8444-444444444444",
+    "name": "Board",
+    "threshold": 2,
+    "size": 3
+  },
+  "membersHash": {
+    "algorithm": "sha256",
+    "text": "bkey-docsign-quorum-members-v1\n44444444-4444-4444-8444-444444444444\n55555551-5555-4555-8555-555555555555 did did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n55555552-5555-4555-8555-555555555555 did did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n55555553-5555-4555-8555-555555555555 did did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5",
+    "value": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+  },
+  "emailLinkRecord": {
+    "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+    "signerId": "55555553-5555-4555-8555-555555555555",
+    "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+    "method": "email_link",
+    "quorum": {
+      "groupId": "44444444-4444-4444-8444-444444444444",
+      "groupName": "Board",
+      "threshold": 2,
+      "size": 3,
+      "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+    }
+  },
+  "cases": [
+    {
+      "name": "met_exactly",
+      "description": "2 of 3: Ada and Ben signed, Cy was not needed.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 2,
+        "met": true,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": true
+      }
+    },
+    {
+      "name": "met_with_an_extra",
+      "description": "2 of 3: all three signed. The third signature was made before the group closed and is counted.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555553-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5",
+            "verificationMethod": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "o0PVj21bZmH/INHK6BK8AdoihP6bktrhX7b1Dp+T8oBtR1gYXA7exUzlfa4cb83d09AXCH1igMgy+C4dInfqCQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 3333333333333333333333333333333333333333333333333333333333333333\nPayload Hash: 17c17345ab27560119a90fe735057d2c5f55455c847548f51d2d59952fb4c60b\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Cy",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:04:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555",
+              "55555553-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555553-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 3,
+        "met": true,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": true
+      }
+    },
+    {
+      "name": "negative_signature_altered",
+      "description": "The proof says met, but one byte of Ben’s signature was changed: one valid member, below the threshold.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dJPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_signed_under_another_rule",
+      "description": "Ben’s signature is real, but the request he signed said 1 of 3. He did not sign under the rule the proof states.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "WXW227FRvQU6Sl5c9p86xdrKYP0zozp4y+BCAtKg/ti1iyQwOMtBewbpz1DwCN3xCS0dVRxQv84ZyDCw7qBWBA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: 53e65ee4c43c821ef56468abbc9ef09fab1031192fdb93db853b2353102f244a\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 1,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": ["55555552-5555-4555-8555-555555555555"],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_member_left_out",
+      "description": "Cy is in neither list: signed and notSigned hold two ids for a group of three.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 2,
+        "met": true,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_member_listed_twice",
+      "description": "Ben is listed as signed and as not signed.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "name": "Ben",
+                "outcome": "declined"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 2,
+        "met": true,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_signed_id_with_no_signature",
+      "description": "The group lists Cy as signed, but `signers` holds no entry for Cy.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555",
+              "55555553-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 2,
+        "met": true,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": ["55555553-5555-4555-8555-555555555555"],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_forged_seat_members_rewritten",
+      "description": "Mallory was never a member. The proof gives her Ben’s seat and rewrites `members` and `membersHash` to match; her own signature is real and names the rewritten list. Ada signed the true list, so Ada’s signature no longer names this group’s members: one member counts.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "verificationMethod": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "1t5vLzPEALxmCbTyZl4+rskJiGdnNEhNm3YgVkn/iDKbVTxqSJWgIL4u86ZDwI/c68bVy1C7o0lx7Okksli4Aw==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 6666666666666666666666666666666666666666666666666666666666666666\nPayload Hash: 0986a9c70de873b0712130b267ec28d4e0b881f1cc83860907d1fddf846708b5\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Mallory",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:331ad0b1f47d326eb9ee300c6c669360a63c6aeb0df954e70b01496ca233e984"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:331ad0b1f47d326eb9ee300c6c669360a63c6aeb0df954e70b01496ca233e984"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": ["55555551-5555-4555-8555-555555555555"],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_forged_seat_members_kept",
+      "description": "Mallory takes Ben’s seat and leaves `members` as the members signed it. Her signature is real and names the true list, but the list says Ben’s seat is Ben’s DID, not hers.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "verificationMethod": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "LkNz6jbgZZMzrYySp1ueW+nXwT+9IQW16LsfDU30zSaHKc8VLppdIP3EUtyirICuCnnb1oxJMUG4sT9vsTDfDg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 6666666666666666666666666666666666666666666666666666666666666666\nPayload Hash: 28f8c27b2c309e5d1a4ac988657dd0ef973563ce943f86736490d154bfb18a2c\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Mallory",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": ["55555552-5555-4555-8555-555555555555"],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_unsigned_record_claims_a_seat",
+      "description": "Cy was invited by address. Mallory signs in Cy’s seat with her own key, and the entry also carries an `attestationJws` nobody signed, whose payload names Cy’s address and the group’s rule. Nothing is read from a record that does not verify, and an entry that is not an email-link record is not read as one: the file cannot show Mallory’s account is Cy’s address, so the seat does not count.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "QA9eFHHRXmJzj3sPsRJvlP6K9sl9x4zvboY0olNpo9ExO67k7zEtOHDt3ijJlfQSf2tT8d4/TZ2/fJ2Z0KTXDw==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: d16b70e47f6b94f5ff326412ffbae4704102f7b88da279fb81b114eddb274758\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:e3cf3c23e3f87bd266c81cb57b18140a7d9eb2cbf1af99413288bc33007fdfa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555553-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "verificationMethod": "did:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "JOk3lE6l+QAbSEueuYjPHNmwUG+lqtacYvHCYGJ7ifR/J21P/9uncNxdQt/HE8UQD2mZ0G8ylPEOka7lPuhEAQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 6666666666666666666666666666666666666666666666666666666666666666\nPayload Hash: 561f324fbffaec1deae2c5366a028a3ca5fe6be4cf5b59af624ae16e85ba1f4c\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Mallory",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:e3cf3c23e3f87bd266c81cb57b18140a7d9eb2cbf1af99413288bc33007fdfa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6Mki11Bt3TszrQcX7c1GuaNUc3gFh4XLWjCQWXrRis9QQeH",
+            "signedAt": "2026-12-24T18:02:00.000Z",
+            "attestationJws": "eyJhbGciOiJSUzI1NiIsInR5cCI6ImJrZXktZG9jc2lnbi1ndWVzdCtqd3MifQ.eyJzaWduZXJJZCI6IjU1NTU1NTUzLTU1NTUtNDU1NS04NTU1LTU1NTU1NTU1NTU1NSIsIm1ldGhvZCI6ImVtYWlsX2xpbmsiLCJzaWduZXJFbWFpbFNoYTI1NiI6ImM0MmY1ZDAwMzNhODM4ZDFmZDcxNzVhNWMwYTkzYWNhZTQ3OTMzMGIzN2JmZDMwN2U3ZmJlNjJmZmFlMTYwMjkiLCJxdW9ydW0iOnsiZ3JvdXBJZCI6IjQ0NDQ0NDQ0LTQ0NDQtNDQ0NC04NDQ0LTQ0NDQ0NDQ0NDQ0NCIsImdyb3VwTmFtZSI6IkJvYXJkIiwidGhyZXNob2xkIjoyLCJzaXplIjozLCJtZW1iZXJzSGFzaCI6InNoYTI1NjplM2NmM2MyM2UzZjg3YmQyNjZjODFjYjU3YjE4MTQwYTdkOWViMmNiZjFhZjk5NDEzMjg4YmMzMzAwN2ZkZmE1In19.bm90IGEgc2lnbmF0dXJl"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555553-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "name": "Ben",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "email",
+                "value": "c42f5d0033a838d1fd7175a5c0a93acae479330b37bfd307e7fbe62ffae16029"
+              }
+            ],
+            "membersHash": "sha256:e3cf3c23e3f87bd266c81cb57b18140a7d9eb2cbf1af99413288bc33007fdfa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555553-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_members_two_lines_in_one",
+      "description": "Two members written as one: Ada’s value holds a line feed and Ben’s whole line. Joined naively it is the very text the members signed, so the stored hash is the true one. A value is a DID or 64 hex digits and holds no line break: the list is refused before it is hashed.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n55555552-5555-4555-8555-555555555555 did did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": false,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 0,
+        "met": false,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_members_out_of_order",
+      "description": "The true members and the true hash, with the list not in order of signer id. There is one way to write a list.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": false,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 0,
+        "met": false,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_members_one_twice",
+      "description": "Ada is named twice in `members`, and the hash is the hash of that list.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:c3b351f33af768312c516f09958e3e0ffd982de53ef9061364b70b260712981d"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": false,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 0,
+        "met": false,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_members_stray_space",
+      "description": "Cy’s DID has a space after it, and the hash is the hash of that list.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555552-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "verificationMethod": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "dZPb3bbQ2ibxq8kXW0KoKRvdCafY5vsr803VqzgNGwiDZQw3+GjmZR2jVVpIRB68yWxDFhwGE5JCOyZuLkb9DQ==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 2222222222222222222222222222222222222222222222222222222222222222\nPayload Hash: fe610677b35270e6e975ed40b32f80e0e8729a9ab7ba2173c1f9b6e7804ba60d\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ben",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:03:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": true,
+            "signed": [
+              "55555551-5555-4555-8555-555555555555",
+              "55555552-5555-4555-8555-555555555555"
+            ],
+            "notSigned": [
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5 "
+              }
+            ],
+            "membersHash": "sha256:27f14bd21dcb8cb475ea4a1163605d7e4f700e1d821aaf7faf5cc0d60ab2aca2"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": false,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555552-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 0,
+        "met": false,
+        "everyMemberOnce": false,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    },
+    {
+      "name": "negative_one_signature_of_two",
+      "description": "Only Ada signed a 2 of 3 group, and the proof says so: not met.",
+      "proof": {
+        "type": "BKeySignProof",
+        "version": 2,
+        "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+        "created": "2026-12-24T18:10:00.000Z",
+        "verificationUrl": "https://bkey.id/verify/doc/33333333-3333-4333-8333-333333333333",
+        "signers": [
+          {
+            "assurance": "device_key",
+            "signerId": "55555551-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "verificationMethod": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "eHySu4syk0rvU/7WRKhHFliBHtW7NLY0PsVVrINJTQTEO2+OcKxfAXxssVKAxmrm1d8+rbGcnGD+oRcJ64yqCg==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 1111111111111111111111111111111111111111111111111111111111111111\nPayload Hash: 584d4c24e50e4348d919e49b0001a34588adfbe122b3818d8b28d53c01074249\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Ada",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "quorum": {
+                "groupId": "44444444-4444-4444-8444-444444444444",
+                "groupName": "Board",
+                "threshold": 2,
+                "size": 3,
+                "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+              },
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S",
+            "signedAt": "2026-12-24T18:01:00.000Z"
+          },
+          {
+            "assurance": "device_key",
+            "signerId": "55555554-5555-4555-8555-555555555555",
+            "signerDid": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "verificationMethod": "did:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7#key-1",
+            "signatureType": "Ed25519Signature2020",
+            "signatureValue": "D93bNlFo0LwNrvGnVMuKO771JqVOzIOOXAFvuMD9PLU5nivrQLGgxLDzJKs6iJ21bPQylAdUO2aP2Xd+Lu58AA==",
+            "signedMessage": "Olive Owner requests your signature:\ndid:bkey:z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7\n\nSign document: Board resolution\n\nTransaction: doc_signing\nRequester: Olive Owner\nChallenge: 4444444444444444444444444444444444444444444444444444444444444444\nPayload Hash: 17f599a7dd20829fdb6a5e1caa52b645bdf4199695d2e8df4c7b711f6c651970\nIssued At: 2026-12-24T18:00:00.000Z\nExpiration Time: 2027-01-23T18:00:00.000Z",
+            "payload": {
+              "signingRequestBundleId": "33333333-3333-4333-8333-333333333333",
+              "envelopeTitle": "Board resolution",
+              "documentHash": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "documentFilename": "resolution.pdf",
+              "signerName": "Dee",
+              "senderName": "Olive Owner",
+              "filename": "resolution.pdf",
+              "placements": [
+                {
+                  "pageNumber": 1,
+                  "x": 0.1,
+                  "y": 0.5,
+                  "width": 0.3,
+                  "height": 0.08,
+                  "type": "signature"
+                }
+              ]
+            },
+            "publicKeyMultibase": "z6MktwtqAzuD5F77tAMBMwNs1KybZeff61EehV9xB1ZpXQG7",
+            "signedAt": "2026-12-24T18:02:00.000Z"
+          }
+        ],
+        "signatures": [],
+        "groups": [
+          {
+            "groupId": "44444444-4444-4444-8444-444444444444",
+            "name": "Board",
+            "threshold": 2,
+            "size": 3,
+            "met": false,
+            "signed": ["55555551-5555-4555-8555-555555555555"],
+            "notSigned": [
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "name": "Ben",
+                "outcome": "not_needed"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "name": "Cy",
+                "outcome": "not_needed"
+              }
+            ],
+            "members": [
+              {
+                "signerId": "55555551-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MktULudTtAsAhRegYPiZ6631RV3viv12qd4GQF8z1xB22S"
+              },
+              {
+                "signerId": "55555552-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6MkqGC3nWZhYieEVTVDKW5v588CiGfsDSmRVG9ZwwWTvLSK"
+              },
+              {
+                "signerId": "55555553-5555-4555-8555-555555555555",
+                "kind": "did",
+                "value": "did:bkey:z6Mkg49NtQR2LyYRDCQFK4w1VVHqhypZSSRo7HsyuN7SV7v5"
+              }
+            ],
+            "membersHash": "sha256:5f421d902e27381425488e0cad43414e6869413ea10c08c8deb467acf6a61aa5"
+          }
+        ]
+      },
+      "expect": {
+        "membersWellFormed": true,
+        "validSigners": [
+          "55555551-5555-4555-8555-555555555555",
+          "55555554-5555-4555-8555-555555555555"
+        ],
+        "counted": 1,
+        "met": false,
+        "everyMemberOnce": true,
+        "ruleMismatch": [],
+        "seatMismatch": [],
+        "unknownSigned": [],
+        "accept": false
+      }
+    }
+  ]
+}

@@ -198,3 +198,21 @@ export function proofOf(
     ...overrides,
   };
 }
+
+export interface Seat {
+  signerId: string;
+  kind: 'did' | 'email';
+  value: string;
+}
+
+/**
+ * The hash of a group's members as the server makes it (quorum.ts
+ * `membersHashOf`), written independently of src/groups.ts: the domain line,
+ * the group id and one line per member, joined with line feeds. Hashes
+ * whatever it is given, in the order given: a test may want a list the
+ * verifier must refuse.
+ */
+export function membersHash(groupId: string, members: Seat[]): string {
+  const text = ['bkey-docsign-quorum-members-v1', groupId, ...members.map((m) => `${m.signerId} ${m.kind} ${m.value}`)].join('\n');
+  return `sha256:${sha256(text)}`;
+}

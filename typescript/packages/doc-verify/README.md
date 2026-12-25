@@ -119,59 +119,92 @@ for (const group of result.groups ?? []) {
 }
 ```
 
-The list in the proof is not signed, so nothing it says of a group is taken on
+The list in the proof is not signed. What is signed is the rule each member
+who signed signed under: the group, its name, its threshold, its size, and a
+hash of who its members are. So nothing the list says of a group is taken on
 its word:
 
-- **Who signed is counted again.** A member counts only when their own entry in
-  `signers` is `valid`. `group.met` and `group.signed` are that count; the
+- **The members are hashed again.** A group names its members (`members`: a
+  DID each, or the hash of the email address the sender invited) and the hash
+  of that list (`membersHash`). The hash is made again here and must be the
+  one stated (`group_members_hash_mismatch`). A list not written the one way
+  the hash allows (lowercase UUIDs, a DID or 64 hex digits, in order, each
+  once, no stray space or line break) is refused before it is hashed
+  (`group_members_malformed`). A group that does not state both is refused
+  (`group_members_missing`): there is no older form to read.
+- **Every member exactly once.** Those listed as signed and as not signed
+  must together be exactly the group's members, `size` of them
+  (`group_size_mismatch`, `group_members_mismatch`).
+- **The rule is the one the members signed.** A member who signed with their
+  own key signed a request that names the group, its name, its threshold, its
+  size and the members hash. A member who signed from an email link has the
+  same five in BKey's signed record of the signing, read only once that
+  record's signature has verified. If the proof states another, or a rule
+  names a group and the proof does not count that signer in it (or has no
+  `groups` at all), that signer is `invalid` (`quorum_mismatch`). A signed
+  rule that matches but carries something more than those five members is
+  `unverifiable` (`groups_unsupported`) and does not count either.
+- **A member counts only in their own seat.** For a seat the members name by
+  DID, that DID signed. For a seat named by address, BKey's record of an
+  email-link signing names that address. Anyone else in the seat is `invalid`
+  (`group_seat_mismatch`). So an outsider cannot be seated: rewrite the
+  members and the real members' signatures name another list; keep them and
+  the seat names someone else.
+- **One member out of place refuses the group**, whether or not the threshold
+  is reached without them.
+- **Who signed is counted again.** A member counts only when their own entry
+  in `signers` is `valid`. `group.met` and `group.signed` are that count; the
   proof's own "met" cannot make a group pass. Fewer than the threshold is
   `invalid` (`group_threshold_not_met`); a threshold reached only with
   signatures that could not be checked is `unverifiable`
   (`group_threshold_unconfirmed`).
-- **Each signer counts once.** What is counted is distinct members, not
-  entries. Two members of a group who share a DID, a key (by its bytes), or,
-  for members with no key, the address in BKey's signed record, are one
-  signer listed twice: the group is `invalid` (`group_member_duplicate`) and
-  the second is in `group.notCounted`. Otherwise one key could sign for two
-  seats and meet "2 of 3" alone.
-- **The rule is the one the members signed.** A member who signed with their
-  own key signed a request that names the group, its name, its threshold and
-  its size. If the proof states another, or a request names a group and the
-  proof does not count that signer in it (or has no `groups` at all), that
-  signer is `invalid` (`quorum_mismatch`) and does not count. A signed rule
-  that matches but carries something more than those four members is
-  `unverifiable` (`groups_unsupported`) and does not count either.
+- **Each signer counts once.** Two members of a group who share a DID, a key
+  (by its bytes), or, for email-link members, the address in BKey's signed
+  record, are one signer listed twice: the group is `invalid`
+  (`group_member_duplicate`) and the second is in `group.notCounted`.
 - **A member who did not sign is never a signer.** `group.notSigned` lists
   them with the proof's reason (`not_needed`, `declined`, `did_not_sign`). A
   proof in which one of them also appears among the signers is refused
   (`group_non_signer_signed`), as is one that lists a member twice
-  (`group_member_duplicate`), counts a signature it does not hold
-  (`group_member_unknown`), or lists more members than the group's size
-  (`group_size_mismatch`).
+  (`group_member_duplicate`) or counts a signature it does not hold
+  (`group_member_unknown`).
 - **Anything it does not know is not passed.** A group that carries a member
-  this package does not know, or a reason for not signing it does not know, is
-  `unverifiable` (`groups_unsupported`).
+  this package does not know, a reason for not signing, a kind of member or a
+  kind of hash it does not know, is `unverifiable` (`groups_unsupported`).
 
 More signatures than the threshold are fine and are counted: "2 of 3 required;
 3 signed". Any signature present that fails still makes the whole result
-`invalid`, even if the threshold is met without it.
+`invalid`, even if the threshold is met without it. A member the sender
+vouched for is not counted toward a group: BKey's record of such a signing
+names no group.
 
-What stays the proof's word: who the members were who did not sign, and why.
+These are the BKey server's own rules for a group, and its own test vectors
+(two proofs it accepts, thirteen it refuses, with real signatures) are run
+through this package as they stand.
 
-**Membership is not checked, and cannot be.** Nothing in the file shows that a
-signer counted toward a group was a member of it, or that the signers counted
-are different people. The proof names a member only by a row id. Anyone
-holding the PDF can make a key, sign a request that names this envelope,
-document and group, and list it under a seat nobody signed for: that reads as
-`valid`, "2 of 3 required; 2 signed". The check that no two counted signers
-share a DID, key or address stops one key holding two seats; it does not stop
-two keys. Compare each counted signer's DID (it is in the group's line and in
-`result.signers`) with the people you expect, as you would for any signer.
-`result.notChecked` says this (`group_member_identity`) whenever a proof has
-groups. And a member with no key (an email
-link, or a link from the sender) signed nothing that names the group: BKey's
-record of that signing does not carry the rule. Both are in
-`result.notChecked` when they apply. A document with no group has no
+**What the file still cannot show.**
+
+- **A member invited by email address who signed in the app.** Their seat is
+  named by the address; they signed with a DID; nothing in the file ties the
+  two. BKey's own check counts them on its records. This package does not
+  count them: they are in `group.seatUnconfirmed`, and a group that needs
+  them to reach its threshold is `unverifiable` (`group_seat_unconfirmed`),
+  not `valid` and not `invalid`. An honest proof and a stranger's key in that
+  seat look the same from the file. Ask BKey's check page for such a
+  document.
+- **That the members are the people the sender chose.** Every counted member
+  signed the same list, so nobody can be added to a group whose members
+  signed. But if every counted signature was made by one forger, with one
+  list they all name, nothing in the file tells. Compare each counted
+  signer's DID (it is in the group's line, in `result.signers` and in
+  `group.members`) with the people you expect, as you would for any signer.
+- **That two members are two people.** Different DIDs, keys or addresses
+  count as two.
+- **What became of those who did not sign.** Who they are is in the signed
+  members; their names and why they did not sign are the proof's word.
+
+`result.notChecked` says each of these when it applies (`group_seat_address`,
+`group_member_identity`, `group_members`). A document with no group has no
 `result.groups` and is checked exactly as before.
 
 ## Signers that need more than the file

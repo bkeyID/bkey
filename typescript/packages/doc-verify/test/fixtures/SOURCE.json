@@ -1,5 +1,5 @@
 {
-  "note": "Files in this directory are checked by src/fixtures.test.ts against what is recorded here. `files` are byte copies: do not edit them, copy them again from the source and update this record. `derived` are written here from the values of the source files named, not copied: the test fails when one differs from its recorded sha256, so a change to one is a change to this record too, and it checks the named sources' git blob ids against a checkout when one is given.",
+  "note": "Files in this directory are checked by src/fixtures.test.ts against what is recorded here. `files` are byte copies: do not edit them, copy them again from the source and update this record. `derived` would be files written here from the values of the source files named, not copied; there is none now. The test fails for a file in this directory that is recorded as neither.",
   "files": [
     {
       "file": "doc-signing-field-values-hash-v2.json",
@@ -11,28 +11,18 @@
       "lastChangedIn": "c7aae70bd7a8c4055f352cc19cfbae3af0810ef6",
       "gitBlob": "dfd90474339d5fd05caad7de6cd60565a380ef03",
       "sha256": "4cb21c8c8e692f0e72c9d4ce2436a77ec4b9c317ca7114b75f91ef96a62a3035"
+    },
+    {
+      "file": "doc-signing-quorum-cases.json",
+      "repository": "bkeyID/bkey-id-backend",
+      "path": "docs/audits/doc-signing-quorum-fixtures/cases.json",
+      "branch": "feat/doc-signing-quorum-verifier-gaps",
+      "pullRequest": 1163,
+      "commit": "f95ee48918b01a69a3e0e7bf803e5e02da87c9e8",
+      "lastChangedIn": "f95ee48918b01a69a3e0e7bf803e5e02da87c9e8",
+      "gitBlob": "f306970a78e5099b36ba3a617924fb1a2e988321",
+      "sha256": "d38e47cd5a6c5629b91d43d82ed77ae8394880211edb2f888f093fbdf2adf0df"
     }
   ],
-  "derived": [
-    {
-      "file": "doc-signing-quorum-proof-groups.json",
-      "sha256": "0dfb014850db2d1591a46f134ab91bb57dadd24e2c449a7b31c775b5c2470f54",
-      "note": "Not a byte copy: the server has no vector file for signer groups, only tests whose signatures are placeholders. This file holds the values of those tests: the people, the `groups` member the proof must have for them, the `quorum` member of a group member's signed request, and the summary lines of the public check. src/groups.test.ts signs real requests for these people.",
-      "repository": "bkeyID/bkey-id-backend",
-      "pullRequest": 1154,
-      "commit": "2ed077bf577dc11834e3c2ec5d848ad60c9f6bbe",
-      "sources": [
-        {
-          "path": "src/modules/doc-signing/__tests__/pdf-proof-quorum.test.ts",
-          "gitBlob": "0d55b61704c91fd111f0144e05ba911ef1343e2d",
-          "holds": "people, groups"
-        },
-        {
-          "path": "docs/specs/doc-signing-quorum-v1.md",
-          "gitBlob": "adea5c7f501d2fd92d636ddbd71bb3d4c5eff851",
-          "holds": "quorum, summaries"
-        }
-      ]
-    }
-  ]
+  "derived": []
 }

@@ -41,7 +41,13 @@ function groupLines(group: GroupResult, signers: SignerResult[]): string[] {
     const signer = signers.find((s) => s.signerId === id);
     return signer ? signerLabel(signer) : `signer ${id}`;
   };
-  for (const id of group.notCounted) lines.push(`     Listed as signed, not counted: ${label(id)}`);
+  for (const id of group.notCounted) {
+    lines.push(
+      group.seatUnconfirmed.includes(id)
+        ? `     Signed, not counted: ${label(id)}. Their seat is named by an email address and they signed with an account; the file cannot show the account is that address's.`
+        : `     Listed as signed, not counted: ${label(id)}`,
+    );
+  }
   // Never among the signers: these people did not sign this document.
   for (const member of group.notSigned) {
     lines.push(`     Did not sign, as the proof says: ${member.name ?? 'an unnamed member'} (${OUTCOME[member.outcome]})`);
