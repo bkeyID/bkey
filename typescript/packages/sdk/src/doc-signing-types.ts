@@ -601,3 +601,111 @@ export interface TemplateDeleteResult {
   id: string;
   deleted: true;
 }
+
+// ── Bulk send ────────────────────────────────────────────────────────
+
+/**
+ * The limits of one bulk send: at most `maxRows` rows and at most
+ * `maxBodyBytes` of JSON, whichever the list reaches first.
+ */
+export const BULK_SEND_LIMITS = { maxRows: 500, maxBodyBytes: 4 * 1024 * 1024 } as const;
+
+export type BulkSendStatus = 'processing' | 'completed' | 'canceled' | (string & {});
+/**
+ * The three states a row has. A row stopped by a cancel is `failed` with the
+ * `failureReason` `canceled` (`BULK_SEND_ROW_CANCELED`): there is no fourth
+ * state, and `getBulkSend({ status: 'failed' })` lists those rows too.
+ */
+export type BulkSendRowStatus = 'pending' | 'sent' | 'failed';
+
+/** The `failureReason` of a row a cancel stopped before it was sent. */
+export const BULK_SEND_ROW_CANCELED = 'canceled';
+
+/** A `TemplateRecipient` whose `roleKey` may be left out when the template has exactly one role. */
+export type BulkSendRecipient = Omit<TemplateRecipient, 'roleKey'> & { roleKey?: string };
+
+/** One row of the list: the people of one envelope. */
+export interface BulkSendRowInput {
+  /** 1 to 20, as for `useTemplate`. */
+  recipients: BulkSendRecipient[];
+  /** Replaces the bulk send's `message` for this row. At most 2000 characters. */
+  message?: string;
+}
+
+export interface BulkSendInput {
+  /** What every envelope starts with, as in `UseTemplateInput`. */
+  title?: string;
+  message?: string;
+  expiresInDays?: number;
+  /**
+   * `false` (the default): one row with a problem and nothing is queued.
+   * `true`: the rows with a problem are recorded as `failed` and the rest are sent.
+   */
+  skipInvalid?: boolean;
+  /** 1 to `BULK_SEND_LIMITS.maxRows`. Two rows naming the same people in the same roles are refused. */
+  rows: BulkSendRowInput[];
+}
+
+/** Why one row cannot be sent. `role` is null when the problem is the row's, not one person's. */
+export interface BulkSendRowProblem {
+  /** The row's place in `rows`, from 0. */
+  rowIndex: number;
+  role: string | null;
+  reason: string;
+}
+
+export interface BulkSendCounts {
+  pending: number;
+  sent: number;
+  /** Rows in the state `failed` that were tried and refused, or recorded as invalid under `skipInvalid`. */
+  failed: number;
+  /** Rows in the state `failed` whose reason is `canceled`: stopped by `cancelBulkSend` before they were sent. Not in `failed` above. */
+  canceled: number;
+}
+
+export interface BulkSend {
+  id: string;
+  templateId: string;
+  status: BulkSendStatus;
+  title: string | null;
+  message: string | null;
+  expiresInDays: number | null;
+  totalRows: number;
+  acceptedRows: number;
+  counts: BulkSendCounts;
+  createdAt: string;
+  canceledAt: string | null;
+  completedAt: string | null;
+}
+
+/** A bulk send as `bulkSend` returns it. `skipped` is empty unless `skipInvalid` was given. */
+export interface BulkSendCreated extends BulkSend {
+  skipped: BulkSendRowProblem[];
+}
+
+export interface BulkSendRow {
+  rowIndex: number;
+  status: BulkSendRowStatus;
+  recipients: TemplateRecipient[];
+  message: string | null;
+  /** The envelope made for the row; null until the row is `sent`. */
+  envelopeId: string | null;
+  /** Why a `failed` row was not sent; `canceled` for one a cancel stopped. */
+  failureReason: string | null;
+}
+
+/** A bulk send with one page of its rows, in list order. */
+export interface BulkSendDetail extends BulkSend {
+  rows: BulkSendRow[];
+  /** Pass as `after` for the next page; null on the last. */
+  nextAfter: number | null;
+}
+
+export interface GetBulkSendParams {
+  /** Only rows in this state. `failed` includes the rows a cancel stopped. */
+  status?: BulkSendRowStatus;
+  /** The last row index already read. */
+  after?: number;
+  /** 1 to 200; the server's default is 100. */
+  limit?: number;
+}

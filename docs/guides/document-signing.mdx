@@ -77,6 +77,8 @@ Every command takes `--json` and exits non-zero on failure.
 | `bkey docsign templates use <id> --signer <role>=<email-or-did>…` | Start a request from a template. A draft unless `--send` is given. `--title`, `--message`, `--expires-in-days`, `--idempotency-key`. |
 | `bkey docsign templates delete <id> --yes` | Delete a template for good. Requests already made from it are not changed. |
 | `bkey docsign download <id> [-o file.pdf]` | The PDF as uploaded. |
+| `bkey docsign bulk send <template-id> --csv <file> --yes` | Send a template to everyone in a CSV file, one request for each row. `--skip-invalid`, `--title`, `--message`, `--expires-in-days` and `--idempotency-key` as below. |
+| `bkey docsign bulk status <template-id> <bulk-send-id> [--rows pending\|sent\|failed]` / `list <template-id>` / `cancel <template-id> <bulk-send-id>` | How far a bulk send is, a template's bulk sends, and stopping the rows not yet sent. |
 | `bkey docsign certificate <id> [-o file.pdf] [--force]` | The Certificate of Completion of a completed request: a PDF saying how it was signed. |
 | `bkey docsign verify <id> [--file signed.pdf]` | Public check; needs no login. |
 
@@ -217,13 +219,36 @@ A request that is not completed yet answers `not_found`.
 | Idempotency key | 1–128 printable ASCII characters |
 | Reminders | Up to 3 per signer, sent automatically or asked for with `remind` |
 
+### Bulk send
+
+`bulkSend(templateId, { rows })` sends one template to a list of people: one envelope for each row, made and sent by the server after the call returns. It is off unless the deployment turns it on (`DOC_SIGNING_BULK_SEND_ENABLED`); until then every call is refused with `unavailable` (`bulk_send_disabled`).
+
+```ts
+const bulk = await bkey.docSigning.bulkSend(template.id, {
+  rows: [
+    { recipients: [{ signerEmail: 'ada@example.com', name: 'Ada' }] },
+    { recipients: [{ signerEmail: 'ben@example.com' }], message: 'Hello Ben' },
+  ],
+});
+const { counts, rows, nextAfter } = await bkey.docSigning.getBulkSend(template.id, bulk.id, { status: 'failed' });
+```
+
+```bash
+bkey docsign bulk send <template-id> --csv people.csv --yes
+bkey docsign bulk status <template-id> <bulk-send-id> --rows failed
+```
+
+A row's recipients are those of `useTemplate`; `roleKey` may be left out when the template has exactly one role. A list is at most 500 rows and 4 MiB of JSON (`BULK_SEND_LIMITS`), and an account sends a limited number of rows in 24 hours (`bulk_send_daily_cap`; 2000 unless the deployment says otherwise). Every row is checked before anything is queued. With any problem nothing is sent and the error (`bulk_send_rows_invalid`) lists them in `problems`, each with its `rowIndex` from 0; two rows naming the same people in the same roles count as one mistake. With `skipInvalid: true` those rows are recorded as `failed` and the rest are sent; the answer lists them in `skipped`. A row is `pending`, `sent` or `failed`; a row a cancel stopped is `failed` with the `failureReason` `canceled`, so `getBulkSend({ status: 'failed' })` and `--rows failed` list those too. `counts` tells the two apart: `failed` (tried and refused, or invalid) and `canceled`. `cancelBulkSend` stops the rows not yet sent and leaves the envelopes already made: void those one by one.
+
+The CLI reads the list from a CSV file whose first line names the columns: `email` (or `did`), `name` and `message` for a template with one role, and `<role>.email`, `<role>.did` and `<role>.name` for one with several. A role with nothing in its columns is left out of that row. It refuses a column it does not know, checks every row before calling the API, names problems by the file's line, and sends nothing without `--yes`.
+
 ## What is coming
 
 These are not available yet. Names are fixed so today's code keeps working when they arrive.
 
 - **Scopes.** `docsign:read`, `docsign:send` and `docsign:manage` on OAuth clients. Today any token of the owner can use these routes.
 - **Webhooks.** `envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, `envelope.voided`, `envelope.expired`. Payloads will carry ids and statuses only; you fetch the detail. Until then, poll with `waitForCompletion`.
-- **Bulk send from a template**, **boxes a signer fills in on a template**, and **importing templates** from another product.
+- **Boxes a signer fills in on a template**, and **importing templates** from another product.
 - **Fillable fields.**
 - **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
 - **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.

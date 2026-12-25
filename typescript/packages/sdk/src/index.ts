@@ -46,9 +46,25 @@ export type {
   DocSigningErrorReason,
   DocSigningTransport,
 } from './doc-signing.js';
-export { DOCSIGN_EMBED_SCOPE, TERMINAL_ENVELOPE_STATUSES } from './doc-signing-types.js';
+export {
+  BULK_SEND_LIMITS,
+  BULK_SEND_ROW_CANCELED,
+  DOCSIGN_EMBED_SCOPE,
+  TERMINAL_ENVELOPE_STATUSES,
+} from './doc-signing-types.js';
 export type {
   AuditEvent,
+  BulkSend,
+  BulkSendCounts,
+  BulkSendCreated,
+  BulkSendDetail,
+  BulkSendInput,
+  BulkSendRecipient,
+  BulkSendRow,
+  BulkSendRowInput,
+  BulkSendRowProblem,
+  BulkSendRowStatus,
+  BulkSendStatus,
   CertificateDownload,
   CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
@@ -63,6 +79,7 @@ export type {
   EnvelopeGroup,
   EnvelopeSigner,
   EnvelopeStatus,
+  GetBulkSendParams,
   ListEnvelopesParams,
   ListTemplatesParams,
   Placement,

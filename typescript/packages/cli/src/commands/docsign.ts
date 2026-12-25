@@ -40,6 +40,7 @@ import {
   sha256Hex,
   writeFileAtomic,
 } from '../lib/docsign.js';
+import { addBulkCommands } from './docsign-bulk.js';
 import { addTemplateCommands } from './docsign-templates.js';
 
 /**
@@ -197,7 +198,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
     return deps.exit(code);
   };
 
-  const printJson = (value: unknown): void => out(JSON.stringify(value, null, 2));
+  // Names, reasons and titles come from the server and from other people: a
+  // control character in one is written as its \uXXXX escape, never raw.
+  const printJson = (value: unknown): void => out(jsonLine(value, 2));
 
   /** Report a failure and exit 1. With --json the error goes to stdout as JSON. */
   const fail = (error: unknown, opts: CommonOpts): never => {
@@ -209,6 +212,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           code: api?.code ?? 'error',
           ...(api?.reason ? { reason: api.reason } : {}),
           ...(api?.status ? { status: api.status } : {}),
+          ...(api?.problems ? { problems: api.problems } : {}),
           message: e.message,
         },
       });
@@ -670,7 +674,9 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       }),
     );
 
-  addTemplateCommands(command, { deps, run, printJson, withCommon, principal, positiveInt });
+  const kit = { deps, run, printJson, withCommon, principal, positiveInt };
+  addTemplateCommands(command, kit);
+  addBulkCommands(command, kit);
 
   return command;
 }
