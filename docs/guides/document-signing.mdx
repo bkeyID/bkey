@@ -240,6 +240,33 @@ A row's recipients are those of `useTemplate`; `roleKey` may be left out when th
 
 The CLI reads the list from a CSV file whose first line names the columns: `email` (or `did`), `name` and `message` for a template with one role, and `<role>.email`, `<role>.did` and `<role>.name` for one with several. A role with nothing in its columns is left out of that row. It refuses a column it does not know, checks every row before calling the API, names problems by the file's line, and sends nothing without `--yes`.
 
+### Fields a signer fills in
+
+A signer can be given boxes to fill in before they sign: a line of text or a checkbox. The server stamps the answers on the page and the signature covers them. The API refuses them (`fillable_fields_disabled`) unless the deployment has turned them on (`DOC_SIGNING_FILLABLE_FIELDS_ENABLED`).
+
+```ts
+await bkey.docSigning.sendForSignature({
+  file,
+  filename: 'nda.pdf',
+  signers: [
+    {
+      signerEmail: 'ada@example.com',
+      fields: [
+        { type: 'text', label: 'Company', pageNumber: 1, x: 0.1, y: 0.5, width: 0.3, height: 0.04 },
+        { type: 'checkbox', label: 'I agree', pageNumber: 1, x: 0.1, y: 0.6, width: 0.03, height: 0.02 },
+      ],
+    },
+  ],
+});
+```
+
+```bash
+bkey docsign send nda.pdf --signer ada@example.com --fields fields.json
+# fields.json: { "ada@example.com": [{ "type": "text", "label": "Company", "pageNumber": 1, "x": 0.1, "y": 0.5, "width": 0.3, "height": 0.04 }] }
+```
+
+A field is placed as a placement is. `required` defaults to `true` (a required checkbox must be ticked); `label` is 1 to 200 characters; `prefill` suggests an answer, and with `readOnly: true` is the answer. A text field's `options` may hold `preset` (`full_name`, `email`, `company`, `title`; `email` makes the answer an email address) and `maxLength` (1 to 255, the limit of any text answer). Only a signer with a signature placement can have fields, with at most 100 placements and fields for a signer and 200 for the envelope (`FILL_IN_FIELD_LIMITS`). The SDK checks all of this before any request (`invalid_fields`, so no document is uploaded for a body the API would refuse); whether a `prefill` is an answer its field accepts is the API's to say. A signer's fields are read back among their `placements` on `get`, with the `type` `text` or `checkbox`. Templates and bulk send take no fill-in fields yet.
+
 ## What is coming
 
 These are not available yet. Names are fixed so today's code keeps working when they arrive.
@@ -247,7 +274,7 @@ These are not available yet. Names are fixed so today's code keeps working when 
 - **Scopes.** `docsign:read`, `docsign:send` and `docsign:manage` on OAuth clients. Today any token of the owner can use these routes.
 - **Webhooks.** `envelope.activated`, `signer.signed`, `signer.rejected`, `envelope.completed`, `envelope.voided`, `envelope.expired`. Payloads will carry ids and statuses only; you fetch the detail. Until then, poll with `waitForCompletion`.
 - **Boxes a signer fills in on a template**, and **importing templates** from another product.
-- **Fillable fields.**
+- **More kinds of field to fill in** (a date, a list to choose from). Today: text and checkbox.
 - **Signed-copy download.** `downloadUrl` and `bkey docsign download` return the PDF as uploaded; the signed copy arrives by email.
 - **A list cursor.** `list` already returns `{ items, nextCursor }`; `nextCursor` is `null` until the API has one.
 - **Signer groups: "any 2 of these 3".** The SDK already sends them: `groups: [{ key: 'board', name: 'Board', threshold: 2 }]` on `createEnvelope` or `sendForSignature`, and `group: 'board'` on each member. The request completes when every signer outside a group has signed and every group has reached its threshold; a member who had not answered by then is `not_needed`. Read `envelope.groups` for each group's count and `status` (`open`, `met`, `failed`). A group that can no longer reach its threshold leaves the request `active` and never completed: `waitForCompletion` rejects with `reason: 'group_threshold_unreachable'`. Until the server has the feature on, a request with a group is refused (`quorum_disabled`). From the CLI: `bkey docsign send board.pdf --group "Board:2:ada@example.com,ben@example.com,cy@example.com"` (repeatable; at most 5 groups of 2 to 20 members, and 20 signers in the whole request, group members included, because the CLI places every signature in a default box; a name with a comma goes in double quotes; a person is listed once; with `--sequential` the groups come after the `--signer` signers, each group one step).

@@ -40,6 +40,7 @@ import type {
   WaitForCompletionOptions,
 } from './doc-signing-types.js';
 import { BULK_SEND_LIMITS } from './doc-signing-types.js';
+import { fillInFieldsProblem } from './doc-signing-fields.js';
 
 // ─── Errors ──────────────────────────────────────────────────────────
 
@@ -115,6 +116,9 @@ export type DocSigningErrorReason =
   | 'template_limit'
   | 'template_step_gap'
   | 'template_already_imported'
+  // Fill-in fields: refused here before any request, and by the API where they are off.
+  | 'invalid_fields'
+  | 'fillable_fields_disabled'
   // Bulk send. The last two are sent by the API as `error.reason`.
   | 'bulk_send_disabled'
   | 'bulk_send_not_found'
@@ -392,6 +396,12 @@ export function defaultPlacement(index: number, pageCount: number): Placement {
   };
 }
 
+/** Refuse fill-in fields the API is certain to refuse, before anything is sent. */
+function assertFillInFields(signers: readonly (SignerShorthand | SignerInput)[]): void {
+  const problem = Array.isArray(signers) ? fillInFieldsProblem(signers) : null;
+  if (problem) throw new DocSigningError('invalid_argument', problem, { reason: 'invalid_fields' });
+}
+
 function hasPlacements(signer: SignerShorthand): boolean {
   return typeof signer !== 'string' && (signer.placements?.length ?? 0) > 0;
 }
@@ -546,6 +556,7 @@ export class DocSigningClient {
     input: CreateEnvelopeInput,
     opts: DocSigningWriteOptions = {},
   ): Promise<Envelope> {
+    assertFillInFields(input.signers);
     return (await this.request('POST', '/envelopes', {
       body: input,
       auth: true,
@@ -1008,6 +1019,7 @@ export class DocSigningClient {
     input.signers.forEach((signer, index) => {
       if (!hasPlacements(signer)) defaultPlacement(index, 1);
     });
+    assertFillInFields(input.signers);
     const key = opts.idempotencyKey;
     assertCompositeIdempotencyKey(key, 'idempotencyKey for sendForSignature');
     const step = (name: string): DocSigningWriteOptions => ({

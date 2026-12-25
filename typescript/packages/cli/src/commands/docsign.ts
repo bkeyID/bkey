@@ -24,6 +24,8 @@ import {
   type RequireConfigOptions,
 } from '../lib/config.js';
 import {
+  MAX_FIELDS_FILE_BYTES,
+  attachFields,
   formatAuditEvent,
   formatEnvelope,
   formatEnvelopeRow,
@@ -177,6 +179,15 @@ function readPdfBounded(given: string): { path: string; bytes: Uint8Array } {
   }
 }
 
+function readFieldsFile(given: string): string {
+  const path = resolve(given);
+  if (!existsSync(path) || !statSync(path).isFile()) throw new Error(`No such file: ${given}`);
+  if (statSync(path).size > MAX_FIELDS_FILE_BYTES) {
+    throw new Error(`${given} is larger than ${MAX_FIELDS_FILE_BYTES} bytes and was not read`);
+  }
+  return readFileSync(path, 'utf8');
+}
+
 function hint(err: DocSigningError): string {
   if (err.code === 'unauthenticated' && !err.message.includes('`bkey auth')) {
     return ' (run `bkey auth login`)';
@@ -265,6 +276,10 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       )
       .option('--expires-in-days <n>', 'Days until the request expires (1-365; server default 30)', positiveInt('--expires-in-days', 365))
       .option('--sequential', 'Signers sign one after another, in the order given')
+      .option(
+        '--fields <json-file>',
+        'Boxes for signers to fill in before they sign: a JSON file, an object whose keys are signers\' addresses and whose values are lists of fields, each { "type": "text" or "checkbox", "pageNumber", "x", "y", "width", "height" } with "label", "required", "prefill", "readOnly" and "options" as wanted',
+      )
       .option('--idempotency-key <key>', 'Make a retry of this exact command safe')
       .option('--wait', 'Wait until every signer has signed')
       .option('--timeout <seconds>', 'With --wait: give up after this long (default: 300)', positiveInt('--timeout')),
@@ -278,6 +293,7 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
         message?: string;
         expiresInDays?: number;
         sequential?: boolean;
+        fields?: string;
         idempotencyKey?: string;
         wait?: boolean;
         timeout?: number;
@@ -290,10 +306,11 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       const alone = opts.signer.map((value) => parseSigner(value));
       // With a group the steps are left to the SDK, which gives a group one
       // step whatever its size; without one they are the order given.
-      const signers =
+      const listed =
         groups.length > 0
           ? [...alone, ...members]
           : alone.map((s, i) => (opts.sequential ? { ...s, stepOrder: i + 1 } : s));
+      const signers = opts.fields ? attachFields(readFieldsFile(opts.fields), listed) : listed;
       // The CLI gives no way to say where each signature goes, and the
       // default boxes on the last page hold this many.
       if (signers.length > MAX_DEFAULT_PLACEMENTS) {
