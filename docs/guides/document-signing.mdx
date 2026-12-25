@@ -147,6 +147,8 @@ Every POST carries an `X-Idempotency-Key`. The SDK generates one per call. To ma
 await bkey.docSigning.sendForSignature(input, { idempotencyKey: `nda-${orderId}` });
 ```
 
+Only a successful answer is replayed; after an error the key is free again. So when `useTemplate` with `activate: true` makes the draft and sending it is refused, a retry with the same key makes a second draft. Find the first one in `list` and `send(id)` it instead.
+
 ### Errors
 
 A failed call rejects with a `DocSigningError`:

@@ -200,7 +200,10 @@ export function addTemplateCommands(parent: Command, kit: DocsignCommandKit): vo
         positiveInt('--expires-in-days', 365),
       )
       .option('--send', 'Send the request now. Without it a draft is made and nobody is asked')
-      .option('--idempotency-key <key>', 'Make a retry of this exact command safe'),
+      .option(
+        '--idempotency-key <key>',
+        'Make a retry of this exact command safe after a timeout. Only a success is replayed: if --send was refused, the draft is kept (bkey docsign list) and running this again makes another',
+      ),
   ).action(
     run(async (
       id: string,
