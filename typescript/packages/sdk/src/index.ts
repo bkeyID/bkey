@@ -36,6 +36,7 @@ export {
   DocSigningError,
   DocSigningIncompleteError,
   DocSigningTimeoutError,
+  assertCompositeIdempotencyKey,
   defaultPlacement,
   MAX_DEFAULT_PLACEMENTS,
   MIN_POLL_INTERVAL_MS,

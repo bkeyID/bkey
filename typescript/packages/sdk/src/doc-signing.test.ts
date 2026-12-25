@@ -7,6 +7,7 @@ import {
   DocSigningIncompleteError,
   DocSigningTimeoutError,
   MAX_DEFAULT_PLACEMENTS,
+  assertCompositeIdempotencyKey,
   defaultPlacement,
   docSigningErrorFromResponse,
   tokenError,
@@ -1338,6 +1339,16 @@ describe('docSigning templates', () => {
     stubFetch(apiError(400, 'invalid_argument', 'doc-signing: signer role tenant needs a recipient'));
     const noRecipient = await client().docSigning.useTemplate(TEMPLATE, { recipients: [] }).catch((e: unknown) => e);
     expect(noRecipient).toMatchObject({ code: 'invalid_argument', reason: undefined, message: 'doc-signing: signer role tenant needs a recipient' });
+  });
+
+  it('assertCompositeIdempotencyKey leaves room for a suffix of 8 and says which key it refused', () => {
+    expect(() => assertCompositeIdempotencyKey(undefined, 'key')).not.toThrow();
+    expect(() => assertCompositeIdempotencyKey('k'.repeat(120), 'key')).not.toThrow();
+    for (const bad of ['k'.repeat(121), '', 'a\nb']) {
+      expect(() => assertCompositeIdempotencyKey(bad, '--idempotency-key'), bad).toThrow(
+        expect.objectContaining({ reason: 'invalid_idempotency_key', message: '--idempotency-key must be 1-120 printable ASCII characters' }),
+      );
+    }
   });
 
   it('a 2xx without JSON is a failure for every template call', async () => {

@@ -305,6 +305,24 @@ const IDEMPOTENCY_KEY = /^[\x20-\x7e]{1,128}$/;
 /** Room left for the `:upload` / `:create` / `:send` suffixes of `sendForSignature`. */
 const MAX_COMPOSITE_KEY_LENGTH = 120;
 
+/**
+ * Check an idempotency key that several requests will each derive their own
+ * key from, by adding a suffix of up to 8 characters (`:upload`, `:create`).
+ * Throws before anything is sent: a key that only the second request refuses
+ * would leave the first one done. `label` names the key in the message.
+ */
+export function assertCompositeIdempotencyKey(key: string | undefined, label: string): void {
+  // '' is checked too: it would otherwise become ':upload', a valid key
+  // shared by every call that also passed ''.
+  if (key !== undefined && (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)) {
+    throw new DocSigningError(
+      'invalid_argument',
+      `${label} must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
+      { reason: 'invalid_idempotency_key' },
+    );
+  }
+}
+
 /** How many default boxes fit on a page without touching: 2 columns of 10. */
 export const MAX_DEFAULT_PLACEMENTS = 20;
 
@@ -826,18 +844,7 @@ export class DocSigningClient {
       if (!hasPlacements(signer)) defaultPlacement(index, 1);
     });
     const key = opts.idempotencyKey;
-    // The base key is checked itself: '' would otherwise become ':upload',
-    // a valid key shared by every send that also passed ''.
-    if (
-      key !== undefined &&
-      (!IDEMPOTENCY_KEY.test(key) || key.length > MAX_COMPOSITE_KEY_LENGTH)
-    ) {
-      throw new DocSigningError(
-        'invalid_argument',
-        `idempotencyKey for sendForSignature must be 1-${MAX_COMPOSITE_KEY_LENGTH} printable ASCII characters`,
-        { reason: 'invalid_idempotency_key' },
-      );
-    }
+    assertCompositeIdempotencyKey(key, 'idempotencyKey for sendForSignature');
     const step = (name: string): DocSigningWriteOptions => ({
       signal: opts.signal,
       timeoutMs: opts.timeoutMs,

@@ -3,7 +3,12 @@
 import type { Command } from 'commander';
 import { existsSync, readFileSync } from 'node:fs';
 import { basename, resolve } from 'node:path';
-import { MAX_DEFAULT_PLACEMENTS, defaultPlacement, type TemplateStatus } from '@bkey/sdk';
+import {
+  MAX_DEFAULT_PLACEMENTS,
+  assertCompositeIdempotencyKey,
+  defaultPlacement,
+  type TemplateStatus,
+} from '@bkey/sdk';
 import type { RequireConfigOptions } from '../lib/config.js';
 import {
   formatEnvelope,
@@ -131,6 +136,9 @@ export function addTemplateCommands(parent: Command, kit: DocsignCommandKit): vo
       const twice = repeated(parsed.map((role) => role.key));
       if (twice) throw new Error(`The role ${twice} is given more than once`);
       const roles = parsed.map((role, i) => (opts.sequential ? { ...role, stepOrder: i + 1 } : role));
+      // Before the upload: both requests derive a key from this one, and a key
+      // too long for the second would leave a document uploaded for nothing.
+      assertCompositeIdempotencyKey(opts.idempotencyKey, '--idempotency-key');
       const path = resolve(file);
       if (!existsSync(path)) throw new Error(`No such file: ${file}`);
       const bytes = readFileSync(path);
@@ -140,7 +148,9 @@ export function addTemplateCommands(parent: Command, kit: DocsignCommandKit): vo
       const key = opts.idempotencyKey;
       const document = await api.uploadDocument(
         { file: bytes, filename: basename(path) },
-        { idempotencyKey: key === undefined ? undefined : `${key}:upload` },
+        // Not `:upload`, which `send` derives for the same route: one key
+        // given to both commands must not replay the other's upload.
+        { idempotencyKey: key === undefined ? undefined : `${key}:tpl-doc` },
       );
       const template = await api.createTemplate(
         {
@@ -155,7 +165,7 @@ export function addTemplateCommands(parent: Command, kit: DocsignCommandKit): vo
           // default boxes `send` uses, one for each role.
           fields: roles.map((role, i) => ({ roleKey: role.key, ...defaultPlacement(i, document.pageCount) })),
         },
-        { idempotencyKey: key === undefined ? undefined : `${key}:template` },
+        { idempotencyKey: key === undefined ? undefined : `${key}:tpl-new` },
       );
       if (opts.json) return printJson({ template_id: template.id, template, document });
       out(`Template created: ${template.id}`);

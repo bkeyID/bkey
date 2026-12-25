@@ -5,7 +5,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Command } from 'commander';
-import { DocSigningError, MAX_DEFAULT_PLACEMENTS, defaultPlacement } from '@bkey/sdk';
+import { BKey, DocSigningError, MAX_DEFAULT_PLACEMENTS, defaultPlacement } from '@bkey/sdk';
 import type { Envelope, Template } from '@bkey/sdk';
 import { buildDocsignCommand, type DocsignDeps } from './docsign.js';
 import { formatTemplate, parseRoleSigner, parseTemplateRole } from '../lib/docsign.js';
@@ -214,7 +214,7 @@ describe('bkey docsign templates create', () => {
     h.api.uploadDocument.mockResolvedValue({ id: DOC, pageCount: 3 });
     h.api.createTemplate.mockResolvedValue(template());
     expect(await h.run('create', pdf, '--name', 'Lease', '--role', 'tenant=Tenant', '--role', 'landlord', '--expires-in-days', '14', '--message', 'Please sign', '--description', 'For flats', '--idempotency-key', 'k1')).toBe(0);
-    expect(h.api.uploadDocument).toHaveBeenCalledWith({ file: PDF, filename: 'lease.pdf' }, { idempotencyKey: 'k1:upload' });
+    expect(h.api.uploadDocument).toHaveBeenCalledWith({ file: PDF, filename: 'lease.pdf' }, { idempotencyKey: 'k1:tpl-doc' });
     expect(h.api.createTemplate).toHaveBeenCalledWith(
       {
         documentId: DOC,
@@ -229,7 +229,7 @@ describe('bkey docsign templates create', () => {
           { roleKey: 'landlord', ...defaultPlacement(1, 3) },
         ],
       },
-      { idempotencyKey: 'k1:template' },
+      { idempotencyKey: 'k1:tpl-new' },
     );
     expect(h.out[0]).toBe(`Template created: ${ID}`);
     expect(h.out).toContain('    tenant  Tenant  2 fields');
@@ -267,6 +267,55 @@ describe('bkey docsign templates create', () => {
     }
     expect(h.api.uploadDocument).not.toHaveBeenCalled();
     expect(h.api.createTemplate).not.toHaveBeenCalled();
+  });
+});
+
+describe('bkey docsign templates create --idempotency-key', () => {
+  it('refuses a key too long or not printable before anything is uploaded, as text and as JSON', async () => {
+    const h = harness();
+    for (const key of ['k'.repeat(121), 'k'.repeat(129), '', 'caf\u00e9']) {
+      expect(await h.run('create', pdf, '--name', 'Lease', '--role', 'tenant', '--idempotency-key', key), key).toBe(1);
+      expect(h.err).toEqual(['Failed: --idempotency-key must be 1-120 printable ASCII characters']);
+    }
+    expect(await h.run('create', pdf, '--name', 'Lease', '--role', 'tenant', '--idempotency-key', 'k'.repeat(121), '--json')).toBe(1);
+    expect(h.json().error).toMatchObject({ code: 'invalid_argument', reason: 'invalid_idempotency_key' });
+    expect(h.api.uploadDocument).not.toHaveBeenCalled();
+    expect(h.api.createTemplate).not.toHaveBeenCalled();
+  });
+
+  it('through the real SDK: the longest key allowed sends two headers the API takes, neither one that send derives', async () => {
+    const key = 'k'.repeat(120);
+    const sent: { url: string; key: string }[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init: { headers: Record<string, string> }) => {
+      sent.push({ url: String(url), key: init.headers['X-Idempotency-Key']! });
+      const body = String(url).endsWith('/documents') ? { id: DOC, pageCount: 1 } : template();
+      return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }));
+    try {
+      const out: string[] = [];
+      const real = new BKey({ apiUrl: 'https://api.bkey.id', accessToken: 'tok' }).docSigning;
+      const command = buildDocsignCommand({
+        api: () => real,
+        out: (line) => out.push(line),
+        err: (line) => out.push(line),
+        exit: (code): never => {
+          throw new Exit(code);
+        },
+      });
+      await command.parseAsync(['templates', 'create', pdf, '--name', 'Lease', '--role', 'tenant', '--idempotency-key', key], { from: 'user' });
+      expect(out[0]).toBe(`Template created: ${ID}`);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(sent).toEqual([
+      { url: 'https://api.bkey.id/v1/doc-signing/documents', key: `${key}:tpl-doc` },
+      { url: 'https://api.bkey.id/v1/doc-signing/templates', key: `${key}:tpl-new` },
+    ]);
+    // Within the API's 128, and none of the suffixes sendForSignature derives.
+    for (const { key: header } of sent) {
+      expect(header.length).toBeLessThanOrEqual(128);
+      expect(header).not.toMatch(/:(upload|create|send)$/);
+    }
   });
 });
 
