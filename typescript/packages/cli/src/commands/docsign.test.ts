@@ -511,6 +511,67 @@ describe('bkey docsign send', () => {
   });
 });
 
+describe('bkey docsign send --fields', () => {
+  const box = { pageNumber: 1, x: 0.1, y: 0.5, width: 0.3, height: 0.04 };
+  const company = { type: 'text', label: 'Company', ...box };
+  const agree = { type: 'checkbox', required: false, ...box };
+  const fieldsFile = (value: unknown): string => {
+    const path = join(dir, 'fields.json');
+    writeFileSync(path, typeof value === 'string' ? value : JSON.stringify(value));
+    return path;
+  };
+
+  it("gives each signer the fields under their address, whatever its capitals, and group members theirs", async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    const file = fieldsFile({ 'Alex@Example.com': [company, agree], 'did:bkey:sam': [], 'ben@example.com': [agree] });
+    expect(
+      await h.run('send', pdfPath, '--signer', 'Alex <alex@example.com>', '--signer', 'did:bkey:sam', '--group', 'Board:1:ben@example.com,cy@example.com', '--fields', file),
+    ).toBe(0);
+    expect(h.api.sendForSignature.mock.calls[0][0].signers).toEqual([
+      { signerEmail: 'alex@example.com', signerName: 'Alex', fields: [company, agree] },
+      { signerDid: 'did:bkey:sam' },
+      { signerEmail: 'ben@example.com', group: 'g1', fields: [agree] },
+      { signerEmail: 'cy@example.com', group: 'g1' },
+    ]);
+  });
+
+  it('refuses a file it cannot use before anything is sent, and says what is wrong', async () => {
+    const h = harness();
+    const bad: [unknown, string][] = [
+      ['{not json', '--fields: the file is not JSON'],
+      [[company], "--fields: expected an object whose keys are signers' addresses, each with a list of fields"],
+      [{ 'eve@example.com': [company] }, '--fields: eve@example.com is not one of the signers'],
+      [{ '': [company] }, '--fields:  is not one of the signers'],
+      [{ 'alex@example.com': [company], 'ALEX@example.com': [agree] }, '--fields: ALEX@example.com is given twice'],
+      [{ 'alex@example.com': company }, '--fields: alex@example.com needs a list of fields'],
+      [{ 'alex@example.com': [company, { ...company, type: 'dropdown' }] }, '--fields: alex@example.com, field 2 type must be "text" or "checkbox"'],
+      [{ 'alex@example.com': [{ ...company, readOnly: true }] }, '--fields: alex@example.com, field 1 a read-only field needs a prefill value'],
+      [{ 'alex@example.com': [{ ...company, ['bad\u001b[31m']: 1 }] }, '--fields: alex@example.com, field 1 has an unknown member "bad?[31m"'],
+    ];
+    for (const [value, message] of bad) {
+      expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--signer', 'did:bkey:sam', '--fields', fieldsFile(value)), message).toBe(1);
+      expect(h.err.at(-1)).toBe(`Failed: ${message}`);
+    }
+    for (const empty of ['', '  ']) {
+      expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', empty)).toBe(1);
+      expect(h.err.at(-1)).toBe('Failed: --fields needs a file name; it was given empty');
+    }
+    expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', join(dir, 'none.json'))).toBe(1);
+    expect(h.err.at(-1)).toMatch(/^Failed: No such file: /);
+    expect(await h.run('send', pdfPath, '--signer', 'alex@example.com', '--fields', fieldsFile(' '.repeat(1024 * 1024 + 1)))).toBe(1);
+    expect(h.err.at(-1)).toMatch(/is larger than 1048576 bytes and was not read$/);
+    expect(h.api.sendForSignature).not.toHaveBeenCalled();
+  });
+
+  it('sends no fields member without --fields', async () => {
+    const h = harness();
+    h.api.sendForSignature.mockResolvedValue({ document: {}, envelope: envelope('active') });
+    await h.run('send', pdfPath, '--signer', 'alex@example.com');
+    expect('fields' in h.api.sendForSignature.mock.calls[0][0].signers[0]).toBe(false);
+  });
+});
+
 describe('bkey docsign send --group', () => {
   const BOARD = 'Board:2:Ada <ada@example.com>,ben@example.com,did:bkey:cy';
 

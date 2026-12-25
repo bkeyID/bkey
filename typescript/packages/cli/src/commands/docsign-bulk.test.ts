@@ -240,6 +240,9 @@ describe('bkey docsign bulk send', () => {
     expect(await h.run('send', TEMPLATE, '--csv', csv('email\nada@example.com\nnobody\n'), '--yes')).toBe(1);
     expect(h.api.bulkSend).not.toHaveBeenCalled();
     expect(h.err.join('\n')).toBe('Failed: The CSV has 1 problem; nothing was sent:\n  line 3: email is not an email address');
+    // An empty --csv is not read as "no list": nothing is sent.
+    expect(await h.run('send', TEMPLATE, '--csv', '', '--yes')).toBe(1);
+    expect(h.err[0]).toBe('Failed: No such file: ');
     expect(await h.run('send', TEMPLATE, '--csv', join(dir, 'missing.csv'), '--yes')).toBe(1);
     expect(h.err[0]).toMatch(/^Failed: No such file: /);
     expect(await h.run('send', TEMPLATE, '--csv', csv(`email\n${'x'.repeat(4 * 1024 * 1024)}`), '--yes')).toBe(1);

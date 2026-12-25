@@ -4,9 +4,11 @@ import { printable } from '@bkey/doc-verify';
 import { createHash, randomBytes } from 'node:crypto';
 import { linkSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
+import { fillInFieldProblem } from '@bkey/sdk';
 import type {
   AuditEvent,
   Envelope,
+  FillInField,
   RemindResult,
   SignerGroupInput,
   SignerShorthand,
@@ -82,6 +84,51 @@ export function parseRoleSigner(raw: string): TemplateRecipient {
     ...(who.signerDid ? { signerDid: who.signerDid } : { signerEmail: who.signerEmail }),
     ...(who.signerName ? { name: who.signerName } : {}),
   };
+}
+
+/** A `--fields` file larger than this is not read. */
+export const MAX_FIELDS_FILE_BYTES = 1024 * 1024;
+
+/**
+ * Give the signers of `send` the fill-in fields of a `--fields` file: a JSON
+ * object whose keys are signers' addresses, as given to `--signer` or
+ * `--group`, each with the list of fields that person fills in:
+ *
+ *   { "ada@example.com": [{ "type": "text", "label": "Company", "pageNumber": 1,
+ *                           "x": 0.1, "y": 0.5, "width": 0.3, "height": 0.04 }] }
+ *
+ * Each field is checked as the API checks it (`fillInFieldProblem`).
+ */
+export function attachFields<S extends { signerDid?: string; signerEmail?: string }>(
+  json: string,
+  signers: S[],
+): (S & { fields?: FillInField[] })[] {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(json);
+  } catch {
+    throw new Error('--fields: the file is not JSON');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error("--fields: expected an object whose keys are signers' addresses, each with a list of fields");
+  }
+  const fieldsOf = new Map<S, FillInField[]>();
+  for (const [key, list] of Object.entries(parsed)) {
+    const shown = printable(key);
+    const address = key.trim();
+    const signer = signers.find(
+      (s) => s.signerDid === address || (s.signerEmail ?? '').toLowerCase() === address.toLowerCase(),
+    );
+    if (!signer || address === '') throw new Error(`--fields: ${shown} is not one of the signers`);
+    if (fieldsOf.has(signer)) throw new Error(`--fields: ${shown} is given twice`);
+    if (!Array.isArray(list)) throw new Error(`--fields: ${shown} needs a list of fields`);
+    list.forEach((field, i) => {
+      const problem = fillInFieldProblem(field);
+      if (problem) throw new Error(`--fields: ${shown}, field ${i + 1} ${printable(problem)}`);
+    });
+    fieldsOf.set(signer, list as FillInField[]);
+  }
+  return signers.map((s) => (fieldsOf.get(s)?.length ? { ...s, fields: fieldsOf.get(s) } : s));
 }
 
 /** The server's bounds on signer groups (bkey-id-backend `QUORUM_LIMITS`). */
