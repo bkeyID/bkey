@@ -334,6 +334,57 @@ Know what that changes:
 You can also write `resolveDid` yourself, for instance over a cache of DID
 documents you already trust.
 
+## The checker as one HTML file
+
+`bkey-doc-verify.html` is this package as a single page you can save and open
+from disk, with the network off. Choose the signed PDF (or drop it on the
+page), and optionally the original and the DIDs you expect to have signed. It
+shows the same text the command prints, made by the same code.
+
+```bash
+cd typescript
+pnpm install
+pnpm --filter @bkey/doc-verify build:html
+# writes packages/doc-verify/dist/bkey-doc-verify.html and prints its SHA-256
+```
+
+For now the file is built from source: it is not attached to a release or
+hosted anywhere. A copy you were sent is only as good as where you got it;
+building it yourself from a commit you chose is the way to know what it is.
+The build gives the same bytes each time for the same sources and
+dependencies.
+
+- **Nothing leaves the page.** The files are read in the page with the
+  browser's File API. The page holds one script and one style sheet, both
+  inline, and loads nothing: no script, font, image or style from anywhere.
+  Its Content-Security-Policy is `default-src 'none'` with `connect-src
+  'none'`, and allows that one script and that one style sheet by their
+  SHA-256, not by `'unsafe-inline'`, so nothing else can run and nothing can
+  be sent.
+- **It never uses the network.** There is no `--online` in the page. A signer
+  with a replaced key, or one who signed from an email link or from a link
+  the sender gave them, is `unverifiable` with its reason, as in
+  [Signers that need more than the file](#signers-that-need-more-than-the-file).
+  Use the command with `--online` for those.
+- **The same limits.** A file over 64 MiB is not read.
+- **Text only.** Names, answers and DIDs from the file are written to the
+  page as text, never as HTML, with the same characters replaced by `?` as in
+  the command's output.
+- **The same answer, and the same things it does not prove.** Everything in
+  [What `valid` does not mean](#what-valid-does-not-mean) holds for the page
+  exactly as for the command: not that the signed PDF's pages are the
+  original, not that BKey issued the file, not who the signer is, not that
+  the key is still theirs, not that everyone signed, not when, not the PDF's
+  own certificate signature, not the stamps. The result lists what was not
+  checked every time. Where its text says `--signer`, the page's box for the
+  DIDs you expect is meant.
+
+The page also does not show that the copy of the page you opened is the one
+built from this source. Nothing in a file can show that of itself.
+
+It has been run in Chrome (see `html/browser.test.ts`, which opens the built
+file from disk with the network off). Firefox and Safari have not been tried.
+
 ## Hostile files
 
 The PDF is read by a small reader written for this one job. It follows the
@@ -382,6 +433,7 @@ attachments in any PDF reader, save `bkey-sign-proof.json`, and compare
 
 ## Requirements
 
-Node 20.19 or later, or a current browser. It needs `DecompressionStream` from
+Node 20.19 or later, or a current browser (tried in Chrome, as the HTML
+checker; not in Firefox or Safari). It needs `DecompressionStream` from
 the platform and nothing else; the signature checks use
 [`@noble/curves`](https://github.com/paulmillr/noble-curves).

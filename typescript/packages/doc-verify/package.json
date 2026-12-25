@@ -25,6 +25,7 @@
   "sideEffects": false,
   "scripts": {
     "build": "tsc",
+    "build:html": "node scripts/build-html.mjs",
     "typecheck": "tsc -p tsconfig.test.json",
     "dev": "tsc --watch",
     "clean": "rm -rf dist",
@@ -36,7 +37,9 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
     "pdf-lib": "^1.17.1",
+    "playwright": "^1.66.0",
     "typescript": "^7.0.2"
   },
   "repository": {

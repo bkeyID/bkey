@@ -1,0 +1,17 @@
+:root { color-scheme: light dark; }
+body { font-family: system-ui, sans-serif; line-height: 1.5; max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; background: Canvas; color: CanvasText; }
+h1 { font-size: 1.5rem; margin: 0 0 0.5rem; }
+h2 { font-size: 1.1rem; margin: 2rem 0 0.5rem; }
+.field { border: 1px dashed GrayText; border-radius: 4px; padding: 0.75rem 1rem; margin: 1rem 0; }
+.field.over { border-style: solid; outline: 2px solid Highlight; }
+label { display: block; font-weight: 600; }
+.hint { margin: 0.25rem 0 0.5rem; font-size: 0.9rem; }
+.chosen { margin: 0.5rem 0 0; font-size: 0.9rem; overflow-wrap: anywhere; }
+input[type="file"], textarea { font: inherit; max-width: 100%; }
+textarea { width: 100%; box-sizing: border-box; font-family: ui-monospace, monospace; font-size: 0.85rem; }
+button { font: inherit; padding: 0.5rem 1.25rem; }
+#result-region { border-left: 4px solid GrayText; padding-left: 1rem; }
+#result { font-family: ui-monospace, monospace; font-size: 0.85rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+details pre { white-space: pre-wrap; font-size: 0.8rem; }
+footer { margin-top: 3rem; font-size: 0.85rem; }
+code { white-space: nowrap; }
