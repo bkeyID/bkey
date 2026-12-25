@@ -47,12 +47,38 @@ describe('bkey-doc-verify', () => {
     expect(code).toBe(0);
     expect(err).toEqual([]);
     expect(requests).toEqual([]);
-    expect(out[0]).toBe('lease-signed.pdf: VALID');
+    expect(out[0]).toBe('lease-signed.pdf: VALID for these keys');
+    expect(out[1]).toBe('  Not confirmed: that BKey issued this file, or who holds each key. Compare each DID with one the signer gave you, or pass --signer.');
     const text = out.join('\n');
     expect(text).toContain(`envelope ${ENVELOPE_ID}`);
     expect(text).toContain(`  1. ${entry.signerDid}: valid`);
     expect(text).toContain('Original supplied: valid');
     expect(text).toMatch(/Not checked:\n {2}- /);
+  });
+
+  it('holds the signers to --signer: 0 when they are the DIDs named, not 0 for anyone else', async () => {
+    const base = ['lease-signed.pdf', '--original', 'lease.pdf'];
+    const named = await run([...base, '--signer', entry.signerDid], files);
+    expect([named.code, named.out[0]]).toEqual([0, 'lease-signed.pdf: VALID, signed by the DIDs you named']);
+    expect(named.out[1]).toBe('  Every signer is one you named, and each DID you named signed. Not confirmed: that BKey issued this file, or who holds each DID; that rests on where you got the DID.');
+    expect(named.out.join('\n')).not.toContain('pass --signer.');
+
+    const stranger = `did:bkey:${ed25519Key().publicKeyMultibase}`;
+    const other = await run([...base, '--signer', stranger], files);
+    expect([other.code, other.out[0]]).toEqual([1, 'lease-signed.pdf: INVALID (expected_signer_missing)']);
+    expect(other.out.join('\n')).toContain(`  1. ${entry.signerDid}: unverifiable (signer_not_expected)`);
+    // Given twice: both must have signed.
+    const both = await run([...base, '--signer', entry.signerDid, '--signer', stranger, '--json'], files);
+    expect(both.code).toBe(1);
+    expect(JSON.parse(both.out[0]!)).toMatchObject({ reason: 'expected_signer_missing', expectedSigners: [entry.signerDid, stranger], signers: [{ status: 'valid' }] });
+
+    for (const bad of ['Anna', 'did:bkey:', 'did:bkey:z6 Mk']) {
+      const { code, err } = await run([...base, '--signer', bad], files);
+      expect([code, err[0], err.at(-1)], bad).toEqual([64, '--signer takes a DID, such as did:bkey:z6Mk...', USAGE]);
+    }
+    expect((await run([...base, '--signer'], files)).code).toBe(64);
+    const big = await run(['big.pdf', '--signer', stranger, '--json'], { 'big.pdf': 'too_large' });
+    expect(JSON.parse(big.out[0]!)).toMatchObject({ reason: 'pdf_too_large', expectedSigners: [stranger] });
   });
 
   it('exits 2 without the original, and says why on the first lines', async () => {

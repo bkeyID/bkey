@@ -11,7 +11,7 @@ import {
   MAX_DEFAULT_PLACEMENTS,
   type EnvelopeStatus,
 } from '@bkey/sdk';
-import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, jsonLine, printable, verifyPdf } from '@bkey/doc-verify';
+import { DEFAULT_MAX_PDF_BYTES, exitCodeFor, formatResult, isDid, jsonLine, printable, verifyPdf } from '@bkey/doc-verify';
 import {
   agentProfileExists,
   createClient,
@@ -107,7 +107,7 @@ export interface CommonOpts extends RequireConfigOptions {
   json?: boolean;
 }
 
-type VerifyOpts = CommonOpts & { file?: string; offline?: boolean; original?: string };
+type VerifyOpts = CommonOpts & { file?: string; offline?: boolean; original?: string; signer?: string[] };
 
 const ENVELOPE_STATUSES: EnvelopeStatus[] = [
   'draft',
@@ -596,9 +596,18 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
       '--original <pdf>',
       'With --offline: the document as it was before signing. Needed for "valid": the signers signed its SHA-256',
     )
+    .option(
+      '--signer <did>',
+      'With --offline: a DID you expect to have signed, got from the signer and not from the file. Repeatable. Every one must have signed and nobody else may have',
+      (did: string, sofar: string[] = []) => [...sofar, did],
+    )
     .option('--json', 'Machine-readable output on stdout')
     .action(
       run(async (id: string | undefined, opts: VerifyOpts) => {
+        // A flag that does not go with the rest is said first, whatever else is wrong.
+        if (opts.original && !opts.offline) throw new Error('--original is only used with --offline');
+        if (opts.signer && !opts.offline) throw new Error('--signer is only used with --offline');
+        if (opts.signer?.some((did) => !isDid(did))) throw new Error('--signer takes a DID, such as did:bkey:z6Mk...');
         if (opts.offline) {
           if (!opts.file) throw new Error('--offline needs --file <pdf>: the signed PDF to check');
           if (id !== undefined && !isUuid(id)) throw new Error(`"${id}" is not a request id`);
@@ -607,7 +616,11 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           // No client is built and nothing is fetched: the file is all there
           // is. An id given with the file must be the one the proof is for;
           // a sound proof for another request is invalid (envelope_mismatch).
-          const result = await verifyPdf(signed.bytes, { original: original?.bytes, envelopeId: id });
+          const result = await verifyPdf(signed.bytes, {
+            original: original?.bytes,
+            envelopeId: id,
+            ...(opts.signer ? { expectedSigners: opts.signer } : {}),
+          });
           const code = exitCodeFor(result);
           if (opts.json) {
             // Text from the file is escaped, so nothing in it acts on a terminal.
@@ -629,7 +642,6 @@ export function buildDocsignCommand(overrides: Partial<DocsignDeps> = {}): Comma
           if (code !== 0) exit(code);
           return;
         }
-        if (opts.original) throw new Error('--original is only used with --offline');
         if (id === undefined) {
           throw new Error(
             opts.file

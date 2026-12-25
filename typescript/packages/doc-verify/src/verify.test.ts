@@ -12,6 +12,7 @@ import { ENVELOPE_ID, proofOf, resign, sha256, signerEntry, type Entry } from '.
 import { blankPdf, fixtureJson, pdfWithProof } from '../test/support.js';
 import type { FieldValuesInput } from './fields.js';
 import type { DidDocument, VerifyResult } from './types.js';
+import { formatResult } from './format.js';
 import { verifyPdf, verifyProof } from './verify.js';
 
 const original = await blankPdf();
@@ -525,5 +526,84 @@ describe('what the caller hands in', () => {
     };
     const result = await verifyPdf(pdf, options);
     expect([result.status, result.reason]).toEqual(['unverifiable', 'internal_error']);
+  });
+});
+
+// What anyone can do with no key but their own: change the document, make a
+// key, name a DID after it and write a whole proof under that DID.
+describe('a proof written by a stranger under a DID they just made', () => {
+  const anna = signerEntry({ documentHash });
+  const changed = new TextEncoder().encode('%PDF-1.7 the lease, with another rent');
+  const forgedHash = sha256(changed);
+  const forger = signerEntry({ documentHash: forgedHash });
+  const forge = async (options = {}) =>
+    verifyPdf(await pdfWithProof(proofOf(forgedHash, [forger]), { original }), { original: changed, ...options });
+
+  it('is valid for its key, and the answer says that is all it is', async () => {
+    const result = await forge();
+    expect(brief(result)).toEqual(['valid', undefined, ['valid:-']]);
+    expect(result.signers[0]).toMatchObject({ signerDid: forger.signerDid, keyBinding: 'self_certifying', typedName: null });
+    expect(result.expectedSigners).toBeUndefined();
+    expect(result.notChecked.map((c) => c.code)).toEqual(expect.arrayContaining(['issued_by_bkey', 'signer_identity']));
+    const lines = formatResult(result, 'lease.pdf');
+    expect(lines.slice(0, 2)).toEqual([
+      'lease.pdf: VALID for these keys',
+      '  Not confirmed: that BKey issued this file, or who holds each key. Compare each DID with one the signer gave you, or pass --signer.',
+    ]);
+    // Shown by its DID alone: the name in the signed request ("Anna") is the forger's to write.
+    expect(lines).toContain(`  1. ${forger.signerDid}: valid`);
+    expect(lines.join('\n')).not.toMatch(/Anna|Their own key/);
+    expect(lines.join('\n')).toMatch(/Not checked:[^]*That BKey issued this file\./);
+  });
+
+  it('is not valid when the reader names the DID the real signer gave them', async () => {
+    const result = await forge({ expectedSigners: [anna.signerDid] });
+    expect(brief(result)).toEqual(['invalid', 'expected_signer_missing', ['unverifiable:signer_not_expected']]);
+    expect(result.detail).toContain(anna.signerDid);
+    expect(formatResult(result, 'lease.pdf')[0]).toBe('lease.pdf: INVALID (expected_signer_missing)');
+    expect(formatResult(result).join('\n')).not.toMatch(/VALID for|signed by the DIDs you named/);
+  });
+
+  it('is valid when every signer is one named, and says so', async () => {
+    const ben = signerEntry({ documentHash, signerId: 'aaaaaaaa-0000-4000-8000-000000000002' });
+    const result = await check([anna, ben], {}, { expectedSigners: [ben.signerDid, anna.signerDid, anna.signerDid] });
+    expect(brief(result)).toEqual(['valid', undefined, ['valid:-', 'valid:-']]);
+    expect(result.expectedSigners).toEqual([ben.signerDid, anna.signerDid]);
+    expect(result.checked.map((c) => c.code)).toContain('expected_signers');
+    expect(result.notChecked.map((c) => c.code)).toContain('issued_by_bkey');
+    expect(formatResult(result, 'lease.pdf')[0]).toBe('lease.pdf: VALID, signed by the DIDs you named');
+  });
+
+  it('is not valid when someone named did not sign, or someone not named did', async () => {
+    const ben = signerEntry({ documentHash, signerId: 'aaaaaaaa-0000-4000-8000-000000000002' });
+    const missing = await check([anna], {}, { expectedSigners: [anna.signerDid, ben.signerDid] });
+    expect(brief(missing)).toEqual(['invalid', 'expected_signer_missing', ['valid:-']]);
+    const extra = await check([anna, ben], {}, { expectedSigners: [anna.signerDid] });
+    expect(brief(extra)).toEqual(['unverifiable', 'signer_not_expected', ['valid:-', 'unverifiable:signer_not_expected']]);
+    // The DID an entry names is not signed until its signature checks: a junk
+    // entry under the expected DID does not make "missing" into "cannot tell".
+    const junk = { ...ben, signedMessage: ben.signedMessage.replace('Lease', 'Loan') };
+    const { publicKeyMultibase: _key, ...keyless } = ben;
+    for (const [entry, reason] of [[junk, 'bad_signature'], [keyless, 'key_not_in_proof']] as const) {
+      const result = await check([anna, entry], {}, { expectedSigners: [anna.signerDid, ben.signerDid] });
+      expect(result, reason).toMatchObject({ status: 'invalid', reason: reason === 'bad_signature' ? 'bad_signature' : 'expected_signer_missing' });
+      expect(result.signers[1]!.reason).toBe(reason);
+    }
+    const junkOnly = await verifyProof(proofOf(documentHash, [keyless]), { original, expectedSigners: [ben.signerDid] });
+    expect(brief(junkOnly)).toEqual(['invalid', 'expected_signer_missing', ['unverifiable:key_not_in_proof']]);
+    // A key signed under the expected DID, which is named after another key
+    // (a replaced key): nobody can tell from the file. Not a pass, not a finding.
+    const rotated = signerEntry({ documentHash, did: ben.signerDid });
+    const cannotTell = await check([rotated], {}, { expectedSigners: [ben.signerDid] });
+    expect(brief(cannotTell)).toEqual(['unverifiable', 'did_resolution_required', ['unverifiable:did_resolution_required']]);
+    expect(await verifyProof({ type: 'nope' }, { expectedSigners: [ben.signerDid, ben.signerDid] })).toMatchObject({ reason: 'proof_malformed', expectedSigners: [ben.signerDid] });
+    expect((await verifyPdf(original, { expectedSigners: [ben.signerDid] })).expectedSigners).toEqual([ben.signerDid]);
+    expect('expectedSigners' in (await verifyPdf(original))).toBe(false);
+    // An empty list expects nobody; it is not the same as no list.
+    expect(brief(await check([anna], {}, { expectedSigners: [] }))).toEqual(['unverifiable', 'signer_not_expected', ['unverifiable:signer_not_expected']]);
+    // Compared letter for letter, and a failed check keeps its own reason.
+    expect((await check([anna], {}, { expectedSigners: [anna.signerDid.toUpperCase()] })).status).toBe('invalid');
+    const bad = await check([{ ...anna, signedMessage: anna.signedMessage.replace('Lease', 'Loan') }], {}, { expectedSigners: [anna.signerDid] });
+    expect(brief(bad)).toEqual(['invalid', 'bad_signature', ['invalid:bad_signature']]);
   });
 });

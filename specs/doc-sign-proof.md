@@ -217,8 +217,9 @@ checker that does not take BKey's word must:
 
 - **Offline.** A BKey DID is `did:bkey:` followed by the multibase of the
   account's first key. If `signerDid` is `did:bkey:<publicKeyMultibase>` (or
-  `did:key:<publicKeyMultibase>`), the key is the one the DID is named after,
-  and nothing more is needed.
+  `did:key:<publicKeyMultibase>`), the key is the one the DID is named after.
+  This ties the key to that DID and to nothing else: see section 9 for what
+  it leaves open.
 - **Otherwise** (the signer has replaced their key since the account was
   made), resolve the DID: `GET https://api.bkey.id/v1/did/<did>` returns a DID
   document. The key belongs to the DID if `verificationMethod[]` has an entry
@@ -386,6 +387,17 @@ existed reports such a signer as one it cannot check.
 - That the pages of the signed PDF are the document that was signed (see
   `documentHash` above). Compare the original file's SHA-256 with
   `documentHash`.
+- That BKey issued the file, or that a DID is the person the reader expects.
+  A DID named after its key can be made by anyone. Someone can take a PDF,
+  change it, make a new key, write a proof under `did:bkey:<that key>` and
+  sign it: every check in sections 3 and 4 passes, because a key did sign.
+  The proof alone does not tell that file from one BKey issued. A checker
+  must say so beside a valid answer, and should let the reader name the DIDs
+  they expect: got from each signer by some way other than the file, each
+  must have signed, and a signer with any other DID is not a pass. The other
+  way is to ask BKey (the check at bkey.id), for as long as BKey is there.
+  Checking the PDF's seal against BKey's certificate would show the issuer
+  from the file; this document does not specify that check.
 - Who a signer is, beyond the DID or the mailbox. For a signer the sender
   vouched for there is neither: only the sender's word.
 - That everyone asked to sign did: the proof lists those who signed.

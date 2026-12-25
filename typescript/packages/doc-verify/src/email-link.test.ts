@@ -12,6 +12,7 @@ import { blankPdf, fixtureJson, pdfWithProof } from '../test/support.js';
 import type { ServerKey } from './attestation.js';
 import type { FieldValuesInput } from './fields.js';
 import type { VerifyOptions, VerifyResult } from './types.js';
+import { formatResult } from './format.js';
 import { verifyPdf } from './verify.js';
 
 const original = await blankPdf();
@@ -85,6 +86,20 @@ describe('a signer who signed from an email link', () => {
     expect(result.signers[1]).toMatchObject({ assurance: 'email_link', typedName: 'Ben Guest', keyBinding: null, signerDid: null });
     expect(result.checked.map((c) => c.code)).toContain('server_attestation');
     expect(result.notChecked.map((c) => c.code)).toContain('email_link_signer');
+  });
+
+  it('never reads as a bare VALID: the first line says what the answer rests on, with keys, with records, or with both', async () => {
+    const withKey = signerEntry({ documentHash, signerId: 'with-key' });
+    const first = async (signers: Record<string, unknown>[]) => formatResult(await check(signers), 'x.pdf');
+    const keys = await first([withKey]);
+    const mixed = await first([withKey, guest(jws(record()))]);
+    const records = await first([guest(jws(record()))]);
+    expect([keys[0], mixed[0], records[0]]).toEqual(['x.pdf: VALID for these keys', "x.pdf: VALID for these keys and BKey's records", "x.pdf: VALID by BKey's records"]);
+    const said = "  No signer here holds a key: BKey's signed records, not a signature of the signer's own, say who signed. They were checked with the BKey keys supplied (with --online, fetched from the BKey API named) and rest on BKey's word. Not confirmed: that BKey issued this file.";
+    expect(records[1]).toBe(said);
+    expect(mixed.slice(1, 3)).toEqual([keys[1], said]);
+    expect(keys).not.toContain(said);
+    for (const lines of [keys, mixed, records]) expect(lines[0]).not.toMatch(/VALID$/);
   });
 
   it('is unverifiable without the keys, or with keys that are not the one used', async () => {
