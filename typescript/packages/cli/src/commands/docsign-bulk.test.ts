@@ -356,6 +356,10 @@ describe('bkey docsign bulk status, list and cancel', () => {
     ]);
     // A canceled row is a failed row; the server's filter has no fourth state.
     expect(await h.run('status', TEMPLATE, BATCH, '--rows', 'canceled')).toBe(1);
+    const asked = h.api.getBulkSend.mock.calls.length;
+    expect(await h.run('status', TEMPLATE, BATCH, '--rows', '')).toBe(1);
+    expect(h.err).toEqual(['Failed: --rows must be one of: pending, sent, failed']);
+    expect(h.api.getBulkSend.mock.calls.length).toBe(asked);
     expect(await h.run('status', TEMPLATE, BATCH, '--rows', 'done')).toBe(1);
     expect(h.err).toEqual(['Failed: --rows must be one of: pending, sent, failed']);
   });

@@ -173,7 +173,8 @@ export function addBulkCommands(parent: Command, kit: DocsignCommandKit): void {
       ),
   ).action(
     run(async (templateId: string, batchId: string, opts: CommonOpts & { rows?: string }) => {
-      if (opts.rows && !ROW_STATUSES.includes(opts.rows as BulkSendRowStatus)) {
+      // `--rows ""` is a mistake, not "no rows": it is refused like any other unknown state.
+      if (opts.rows !== undefined && !ROW_STATUSES.includes(opts.rows as BulkSendRowStatus)) {
         throw new Error(`--rows must be one of: ${ROW_STATUSES.join(', ')}`);
       }
       const api = deps.api(principal(opts));
