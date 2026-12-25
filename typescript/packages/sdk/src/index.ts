@@ -46,9 +46,12 @@ export type {
   DocSigningErrorReason,
   DocSigningTransport,
 } from './doc-signing.js';
+export { fillInFieldProblem, fillInFieldsProblem } from './doc-signing-fields.js';
 export {
   BULK_SEND_LIMITS,
   BULK_SEND_ROW_CANCELED,
+  FILL_IN_FIELD_LIMITS,
+  TEXT_FIELD_PRESETS,
   DOCSIGN_EMBED_SCOPE,
   TERMINAL_ENVELOPE_STATUSES,
 } from './doc-signing-types.js';
@@ -66,6 +69,7 @@ export type {
   BulkSendRowStatus,
   BulkSendStatus,
   CertificateDownload,
+  CheckboxFillInField,
   CreateEmbeddedLinkInput,
   CreateEnvelopeInput,
   CreateTemplateInput,
@@ -79,6 +83,8 @@ export type {
   EnvelopeGroup,
   EnvelopeSigner,
   EnvelopeStatus,
+  FillInField,
+  FillInFieldType,
   GetBulkSendParams,
   ListEnvelopesParams,
   ListTemplatesParams,
@@ -106,6 +112,8 @@ export type {
   TemplateRoleInput,
   TemplateStatus,
   TemplateSummary,
+  TextFieldPreset,
+  TextFillInField,
   UpdateTemplateInput,
   UploadDocumentInput,
   UseTemplateInput,

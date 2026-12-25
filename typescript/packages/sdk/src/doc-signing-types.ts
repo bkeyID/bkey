@@ -75,6 +75,53 @@ export interface Placement {
   type?: PlacementType;
 }
 
+/** A box the signer fills in before signing. The server stamps the answer on the page, and the signature covers it. */
+export type FillInFieldType = 'text' | 'checkbox';
+
+export const TEXT_FIELD_PRESETS = ['full_name', 'email', 'company', 'title'] as const;
+export type TextFieldPreset = (typeof TEXT_FIELD_PRESETS)[number];
+
+/** The API's limits on fill-in fields. Boxes are placements and fields together. */
+export const FILL_IN_FIELD_LIMITS = {
+  boxesPerSigner: 100,
+  boxesPerEnvelope: 200,
+  labelLength: 200,
+  /** Characters in a text answer; a field may set a lower `maxLength`. */
+  textLength: 255,
+  prefillLength: 1024,
+} as const;
+
+interface FillInFieldBox {
+  /** Placed as a `Placement` is: 1-based page, fractions of the page from its top-left corner. */
+  pageNumber: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** Defaults to `true`. A required checkbox must be ticked. */
+  required?: boolean;
+  /** Shown to the signer and kept in the proof. 1 to 200 characters. */
+  label?: string | null;
+  /** `true`: the signer sees `prefill` and cannot change it. Needs a `prefill`. */
+  readOnly?: boolean;
+}
+
+export interface TextFillInField extends FillInFieldBox {
+  type: 'text';
+  /** `preset: 'email'` makes the answer an email address; `maxLength` is 1 to 255. */
+  options?: { preset?: TextFieldPreset; maxLength?: number } | null;
+  /** A suggested answer, or with `readOnly` the answer. */
+  prefill?: string | null;
+}
+
+export interface CheckboxFillInField extends FillInFieldBox {
+  type: 'checkbox';
+  options?: null;
+  prefill?: boolean | null;
+}
+
+export type FillInField = TextFillInField | CheckboxFillInField;
+
 /** A signer as sent to `createEnvelope`. One of `signerDid` or `signerEmail` is required. */
 export interface SignerInput {
   signerDid?: string;
@@ -98,6 +145,13 @@ export interface SignerInput {
   deliverBy?: SignerDelivery;
   /** At least one; the API rejects a signer with none. */
   placements: Placement[];
+  /**
+   * Boxes this signer fills in before signing. Only for a `signer` with a
+   * signature placement; at most 100 placements and fields for a signer and
+   * 200 for the envelope. The API refuses them (`fillable_fields_disabled`)
+   * where fill-in fields are not turned on.
+   */
+  fields?: FillInField[];
 }
 
 /**
@@ -175,7 +229,15 @@ export interface EnvelopeSigner {
   /** How this signer is asked. Absent from servers without embedded signing. */
   deliverBy?: SignerDelivery;
   /** Present on `get`; absent on the response to `createEnvelope`. */
-  placements?: (Placement & { id: string; signerId: string })[];
+  /**
+   * A signer's fill-in fields are read back here too, among the placements,
+   * with the `type` `text` or `checkbox`.
+   */
+  placements?: (Omit<Placement, 'type'> & {
+    id: string;
+    signerId: string;
+    type?: PlacementType | FillInFieldType;
+  })[];
 }
 
 export interface Envelope {
