@@ -63,6 +63,8 @@ export type {
   ListEnvelopesParams,
   Placement,
   PlacementType,
+  RemindResult,
+  RemindSignerResult,
   SendForSignatureInput,
   SendForSignatureResult,
   SignerAssurance,

@@ -2,7 +2,14 @@
 
 import { printable } from '@bkey/doc-verify';
 import { createHash } from 'node:crypto';
-import type { AuditEvent, Envelope, SignerShorthand, VerificationResult } from '@bkey/sdk';
+import type {
+  AuditEvent,
+  Envelope,
+  RemindResult,
+  SignerGroupInput,
+  SignerShorthand,
+  VerificationResult,
+} from '@bkey/sdk';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -14,20 +21,149 @@ export function isUuid(value: string): boolean {
  * Parse one `--signer` value: an email address, a DID, or either of them with
  * a display name in front — `"Alex Doe <alex@example.com>"`.
  */
-export function parseSigner(raw: string): Exclude<SignerShorthand, string> {
+export function parseSigner(raw: string, flag = '--signer'): Exclude<SignerShorthand, string> {
   const value = raw.trim();
   const named = /^(.*)<([^<>]+)>$/.exec(value);
   const address = (named ? named[2]! : value).trim();
   const name = named ? named[1]!.trim().replace(/^"(.*)"$/, '$1').trim() : '';
-  if (!address) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+  if (!address) throw new Error(`Invalid ${flag} "${raw}": expected an email address or a DID`);
 
   const who = address.startsWith('did:')
     ? { signerDid: address }
     : /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(address)
       ? { signerEmail: address }
       : null;
-  if (!who) throw new Error(`Invalid --signer "${raw}": expected an email address or a DID`);
+  if (!who) throw new Error(`Invalid ${flag} "${raw}": expected an email address or a DID`);
   return name ? { ...who, signerName: name } : who;
+}
+
+/** The server's bounds on signer groups (bkey-id-backend `QUORUM_LIMITS`). */
+export const GROUP_LIMITS = { maxGroups: 5, minMembers: 2, maxMembers: 20 } as const;
+
+type ParsedSigner = Exclude<SignerShorthand, string>;
+
+/**
+ * Parse the `--group` values of `send`: `"<name>:<threshold>:<signer>,<signer>,…"`,
+ * each signer written as for `--signer` (a name with a comma goes in double
+ * quotes). Any `threshold` of a group's members
+ * must sign. Returns the groups and their members, each member tied to its
+ * group by a key made here (`g1`, `g2`, …; the server does not keep it).
+ *
+ * Refuses only what the server is certain to refuse: more than 5 groups, a
+ * group of fewer than 2 or more than 20 members, a threshold outside 1 to the
+ * number of members, and two groups of one name. Everything else, and whether
+ * groups are available at all, is the server's answer.
+ */
+export function parseGroups(raw: string[]): { groups: SignerGroupInput[]; members: ParsedSigner[] } {
+  if (raw.length > GROUP_LIMITS.maxGroups) {
+    throw new Error(`At most ${GROUP_LIMITS.maxGroups} --group are allowed, got ${raw.length}`);
+  }
+  const groups: SignerGroupInput[] = [];
+  const members: ParsedSigner[] = [];
+  for (const value of raw) {
+    // The members may hold colons (a DID); the name and the threshold may not.
+    const parts = /^([^:]*):([^:]*):(.*)$/s.exec(value);
+    const name = parts?.[1]!.trim();
+    const count = parts?.[2]!.trim() ?? '';
+    if (!parts || !name || !/^[1-9][0-9]?$/.test(count)) {
+      throw new Error(
+        `Invalid --group "${value}": expected "<name>:<threshold>:<signer>,<signer>,…", e.g. "Board:2:ada@example.com,ben@example.com,cy@example.com"`,
+      );
+    }
+    const list = splitMembers(parts[3]!, name);
+    if (list.length < GROUP_LIMITS.minMembers || list.length > GROUP_LIMITS.maxMembers) {
+      throw new Error(
+        `Invalid --group "${name}": a group has ${GROUP_LIMITS.minMembers} to ${GROUP_LIMITS.maxMembers} members, got ${list.length}`,
+      );
+    }
+    const threshold = Number(count);
+    if (threshold > list.length) {
+      throw new Error(
+        `Invalid --group "${name}": the threshold must be from 1 to the number of members (${list.length}), got ${threshold}`,
+      );
+    }
+    if (groups.some((group) => group.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error(`Two --group are named "${name}": each group needs its own name`);
+    }
+    const key = `g${groups.length + 1}`;
+    groups.push({ key, name, threshold });
+    for (const member of list) members.push({ ...parseSigner(member, '--group member'), group: key });
+  }
+  return { groups, members };
+}
+
+/**
+ * Split a group's members on commas, but not on a comma inside double quotes
+ * or angle brackets: `"Doe, Jane" <jane@example.com>` is one member, as it is
+ * one `--signer`.
+ */
+function splitMembers(raw: string, group: string): string[] {
+  const members: string[] = [];
+  let current = '';
+  let quoted = false;
+  let angled = false;
+  for (const char of raw) {
+    if (char === '"') quoted = !quoted;
+    else if (!quoted && char === '<') angled = true;
+    else if (!quoted && char === '>') angled = false;
+    if (char === ',' && !quoted && !angled) {
+      members.push(current);
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  if (quoted) {
+    throw new Error(
+      `Invalid --group "${group}": the member ${current.trim()} has a double quote that is never closed`,
+    );
+  }
+  members.push(current);
+  return members.filter((member) => member.trim() !== '');
+}
+
+/**
+ * The first signer listed twice, or null. The server takes each person once
+ * per request, so nobody can be in two groups, or in a group and outside it.
+ * Compared as the server compares: a DID as written, an email address trimmed
+ * and without regard to case.
+ */
+export function repeatedSigner(signers: ParsedSigner[]): string | null {
+  const seen = new Set<string>();
+  for (const signer of signers) {
+    const id = signer.signerDid || signer.signerEmail?.trim().toLowerCase();
+    if (!id) continue;
+    if (seen.has(id)) return id;
+    seen.add(id);
+  }
+  return null;
+}
+
+/** What `remind` says for each result the server gives. An unknown result is printed as it came. */
+const REMIND_RESULT_TEXT: Record<string, string> = {
+  reminded: 'reminder sent',
+  not_waiting: 'not waiting to sign (signed, declined, not asked yet, or not a signer)',
+  too_soon: 'not reminded: notified or reminded too recently',
+  signer_limit: 'not reminded: this signer has had every reminder for this request',
+  envelope_limit: 'not reminded: this request has had every reminder it gets today',
+  no_email: 'not reminded: no email address on file, and a reminder is an email',
+  embedded_only: 'not reminded: reached through an embedded link only, so no email is sent',
+  failed: 'the reminder could not be sent',
+};
+
+/** The lines `remind` prints. `envelope`, when it could be read, turns signer ids into names. */
+export function formatRemind(result: RemindResult, envelope?: Envelope): string[] {
+  const lines = [
+    result.reminded === 0
+      ? 'No reminder was sent.'
+      : `Reminded ${result.reminded} signer${result.reminded === 1 ? '' : 's'} by email.`,
+  ];
+  for (const entry of result.signers) {
+    const signer = envelope?.signers?.find((s) => s.id === entry.signerId);
+    const who = signer ? signerLabel(signer) : entry.signerId;
+    lines.push(`  ${who}: ${REMIND_RESULT_TEXT[entry.result] ?? entry.result}`);
+  }
+  return lines.map(printable);
 }
 
 export function isPdf(bytes: Uint8Array): boolean {

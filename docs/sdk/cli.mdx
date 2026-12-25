@@ -66,7 +66,7 @@ Add `--json` to get the full approval token on stdout for downstream use. Add `-
 | `bkey checkout request` | Initiate a checkout approval. |
 | `bkey checkout status <id>` | Poll a checkout. |
 | `bkey docsign send <file> --signer <email-or-did>…` | Send a PDF for signature; each signer approves on their phone. See the [guide](/guides/document-signing). |
-| `bkey docsign status <id>` / `list` / `void <id>` / `audit <id>` / `download <id>` | Follow, cancel, and inspect signature requests. |
+| `bkey docsign status <id>` / `list` / `void <id>` / `remind <id>` / `audit <id>` / `download <id>` | Follow, cancel, remind, and inspect signature requests. |
 | `bkey docsign verify <id> [--file signed.pdf]` | Public check of a completed request; needs no login. |
 | `bkey proxy <url>` | HTTP proxy that handles 402 payments automatically. |
 | `bkey wrap -- <cmd>` | Run a command with vault secrets injected as env vars (biometric-approved reads). |

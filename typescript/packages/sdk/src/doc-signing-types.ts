@@ -247,6 +247,37 @@ export interface EmbeddedLink {
   returnUrl: string | null;
 }
 
+/**
+ * What happened for one signer when the owner asked for reminders.
+ *
+ * - `reminded`: a reminder email was sent.
+ * - `not_waiting`: signed, declined, not asked yet, or not a signer.
+ * - `too_soon`: notified or reminded too recently (the server leaves a signer alone for 24 hours).
+ * - `signer_limit`: this signer has had every reminder they get for this envelope.
+ * - `envelope_limit`: the envelope has had every owner reminder it gets today.
+ * - `no_email`: the signer was added without an email address; a reminder is an email.
+ * - `embedded_only`: the signer is reached through an embedded link only (`deliverBy: 'embedded'`).
+ * - `failed`: the reminder was not sent, or the mail provider did not confirm it in time.
+ */
+export type RemindSignerResult =
+  | 'reminded'
+  | 'not_waiting'
+  | 'too_soon'
+  | 'signer_limit'
+  | 'envelope_limit'
+  | 'no_email'
+  | 'embedded_only'
+  | 'failed'
+  | (string & {});
+
+/** The answer of `remind`: how many reminders were sent, and what happened for each signer considered. */
+export interface RemindResult {
+  envelopeId: string;
+  /** How many signers got a reminder. 0 is an answer, not an error. */
+  reminded: number;
+  signers: { signerId: string; result: RemindSignerResult }[];
+}
+
 export interface UploadDocumentInput {
   /** The PDF's bytes. */
   file: Uint8Array | ArrayBuffer;
