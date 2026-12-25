@@ -262,6 +262,32 @@ describe('bkey docsign bulk send', () => {
     });
   });
 
+  it('--json never writes a control character from the server raw: stdout holds its escape', async () => {
+    const h = harness();
+    const ESC = String.fromCharCode(27);
+    const reason = `needs${ESC}[31m a recipient\u202e`;
+    h.api.bulkSend.mockRejectedValueOnce(
+      new DocSigningError('invalid_argument', 'doc-signing: 1 of 2 rows cannot be sent; nothing was queued', {
+        status: 400,
+        reason: 'bulk_send_rows_invalid',
+        problems: [{ rowIndex: 0, role: null, reason }],
+      }),
+    );
+    expect(await h.run('send', TEMPLATE, '--csv', csv(LIST), '--yes', '--json')).toBe(1);
+    const refused = h.out.join('\n');
+    h.api.bulkSend.mockResolvedValueOnce({ ...batch({ title: `Lease${ESC}[2J` }), skipped: [{ rowIndex: 1, role: null, reason }] });
+    expect(await h.run('send', TEMPLATE, '--csv', csv(LIST), '--yes', '--skip-invalid', '--json')).toBe(0);
+    const queued = h.out.join('\n');
+    h.api.getBulkSend.mockResolvedValue({ ...batch(), rows: [{ rowIndex: 0, status: 'failed', recipients: [], message: null, envelopeId: null, failureReason: reason }], nextAfter: null });
+    expect(await h.run('status', TEMPLATE, BATCH, '--rows', 'failed', '--json')).toBe(0);
+    for (const raw of [refused, queued, h.out.join('\n')]) {
+      // The bytes written, not the parsed object: nothing but line feeds below U+0020, and no override.
+      expect(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u202a-\u202e]/.test(raw)).toBe(false);
+      expect(raw).toContain('needs\\u001b[31m a recipient\\u202e');
+      expect(JSON.stringify(JSON.parse(raw))).toContain(JSON.stringify(reason).slice(1, -1));
+    }
+  });
+
   it('--skip-invalid asks the server to send the rest, and lists what was not sent by line', async () => {
     const h = harness();
     const skipped = [{ rowIndex: 1, role: null, reason: 'same recipients as row 0' }];
@@ -328,6 +354,8 @@ describe('bkey docsign bulk status, list and cancel', () => {
       '    row 1  failed   p0@example.com  invalid: names?nobody',
       '    row 5  failed   p4@example.com  canceled',
     ]);
+    // A canceled row is a failed row; the server's filter has no fourth state.
+    expect(await h.run('status', TEMPLATE, BATCH, '--rows', 'canceled')).toBe(1);
     expect(await h.run('status', TEMPLATE, BATCH, '--rows', 'done')).toBe(1);
     expect(h.err).toEqual(['Failed: --rows must be one of: pending, sent, failed']);
   });

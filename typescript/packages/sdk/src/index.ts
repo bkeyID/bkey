@@ -48,6 +48,7 @@ export type {
 } from './doc-signing.js';
 export {
   BULK_SEND_LIMITS,
+  BULK_SEND_ROW_CANCELED,
   DOCSIGN_EMBED_SCOPE,
   TERMINAL_ENVELOPE_STATUSES,
 } from './doc-signing-types.js';

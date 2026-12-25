@@ -22,6 +22,7 @@ import type { DocsignCommandKit } from './docsign-templates.js';
  * after `send` returns; `status` reads how far it is.
  */
 
+/** The states a row has and the row filter takes (bkey-id-backend `bulk-send.types.ts:23`, `:78-80`). */
 const ROW_STATUSES: BulkSendRowStatus[] = ['pending', 'sent', 'failed'];
 
 function readCsv(given: string): string {
@@ -166,7 +167,10 @@ export function addBulkCommands(parent: Command, kit: DocsignCommandKit): void {
     bulk
       .command('status <template-id> <bulk-send-id>')
       .description('Show how far a bulk send is: how many rows are sent, waiting, failed and canceled')
-      .option('--rows <status>', `Also list the rows in this state: ${ROW_STATUSES.join(', ')}`),
+      .option(
+        '--rows <status>',
+        `Also list the rows in this state: ${ROW_STATUSES.join(', ')}. A canceled row is a failed row with the reason "canceled"`,
+      ),
   ).action(
     run(async (templateId: string, batchId: string, opts: CommonOpts & { rows?: string }) => {
       if (opts.rows && !ROW_STATUSES.includes(opts.rows as BulkSendRowStatus)) {
