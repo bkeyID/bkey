@@ -106,6 +106,74 @@ proof and every signer's request name.
 
 `result.notChecked` lists these, as they apply to the file at hand, every time.
 
+## Signer groups: any M of these N
+
+A document can name a group of its signers and a number: "any 2 of these 3
+must sign". Its proof then has a `groups` list, and the result has
+`result.groups`, one entry per group:
+
+```ts
+for (const group of result.groups ?? []) {
+  console.log(group.name, group.summary, group.status);
+  // Board  2 of 3 required; 2 signed (did:bkey:z6Mk… and did:bkey:z6Mk…)  valid
+}
+```
+
+The list in the proof is not signed, so nothing it says of a group is taken on
+its word:
+
+- **Who signed is counted again.** A member counts only when their own entry in
+  `signers` is `valid`. `group.met` and `group.signed` are that count; the
+  proof's own "met" cannot make a group pass. Fewer than the threshold is
+  `invalid` (`group_threshold_not_met`); a threshold reached only with
+  signatures that could not be checked is `unverifiable`
+  (`group_threshold_unconfirmed`).
+- **Each signer counts once.** What is counted is distinct members, not
+  entries. Two members of a group who share a DID, a key (by its bytes), or,
+  for members with no key, the address in BKey's signed record, are one
+  signer listed twice: the group is `invalid` (`group_member_duplicate`) and
+  the second is in `group.notCounted`. Otherwise one key could sign for two
+  seats and meet "2 of 3" alone.
+- **The rule is the one the members signed.** A member who signed with their
+  own key signed a request that names the group, its name, its threshold and
+  its size. If the proof states another, or a request names a group and the
+  proof does not count that signer in it (or has no `groups` at all), that
+  signer is `invalid` (`quorum_mismatch`) and does not count. A signed rule
+  that matches but carries something more than those four members is
+  `unverifiable` (`groups_unsupported`) and does not count either.
+- **A member who did not sign is never a signer.** `group.notSigned` lists
+  them with the proof's reason (`not_needed`, `declined`, `did_not_sign`). A
+  proof in which one of them also appears among the signers is refused
+  (`group_non_signer_signed`), as is one that lists a member twice
+  (`group_member_duplicate`), counts a signature it does not hold
+  (`group_member_unknown`), or lists more members than the group's size
+  (`group_size_mismatch`).
+- **Anything it does not know is not passed.** A group that carries a member
+  this package does not know, or a reason for not signing it does not know, is
+  `unverifiable` (`groups_unsupported`).
+
+More signatures than the threshold are fine and are counted: "2 of 3 required;
+3 signed". Any signature present that fails still makes the whole result
+`invalid`, even if the threshold is met without it.
+
+What stays the proof's word: who the members were who did not sign, and why.
+
+**Membership is not checked, and cannot be.** Nothing in the file shows that a
+signer counted toward a group was a member of it, or that the signers counted
+are different people. The proof names a member only by a row id. Anyone
+holding the PDF can make a key, sign a request that names this envelope,
+document and group, and list it under a seat nobody signed for: that reads as
+`valid`, "2 of 3 required; 2 signed". The check that no two counted signers
+share a DID, key or address stops one key holding two seats; it does not stop
+two keys. Compare each counted signer's DID (it is in the group's line and in
+`result.signers`) with the people you expect, as you would for any signer.
+`result.notChecked` says this (`group_member_identity`) whenever a proof has
+groups. And a member with no key (an email
+link, or a link from the sender) signed nothing that names the group: BKey's
+record of that signing does not carry the rule. Both are in
+`result.notChecked` when they apply. A document with no group has no
+`result.groups` and is checked exactly as before.
+
 ## Signers that need more than the file
 
 - **A replaced key.** A signer whose DID is not named after the key they signed
